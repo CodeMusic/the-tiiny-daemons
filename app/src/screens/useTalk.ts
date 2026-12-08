@@ -7,16 +7,15 @@ import type { How } from '../chat/answers';
 import { answers } from '../chat/running';
 import { thinkingSwitch } from '../chat/thinking';
 import { canSwitchThinking, chooseModel } from '../chat/turns';
-import { PHONE_COMMANDS, runCommand, sendTyped, SONG_COMMAND, usable, type Choice, type Command, type Typed } from '../commands/run';
+import { PHONE_COMMANDS, runCommand, sendTyped, usable, type Choice, type Command, type Typed } from '../commands/run';
 import { runs } from '../commands/running';
-import { fits } from '../commands/match';
 import type { AskMind } from '../minds/ask';
 import { askMinds } from '../minds/chain';
 import type { Gateway, HomeCommand, Model } from '../net/gateway';
 import { chats, keep } from '../store/db';
 import type { Settings } from '../store/settings';
+import { songAsk, type SettleSong } from '../song/asking';
 import { hush } from '../voice/running';
-import type { BeginSong } from './FullSong';
 
 export type ChatProps = { gateway: Gateway, settings: Settings, commands: HomeCommand[] | null, up: boolean };
 type Options = ChatProps & {
@@ -30,7 +29,7 @@ type Options = ChatProps & {
   /** The conversation to say this in, begun if need be, with this model if it is. */
   begin: (words: Typed, model: string) => number;
   /** Settles on a song that was asked for: what begins it, or null if it is thought better of. */
-  song?: (asked: { text: string, given: string }) => Promise<BeginSong | null>;
+  song?: SettleSong;
   /** It has been said there. */
   onSaid: (thread: number) => void;
   /** It has been answered, and shown. `ask` is the quick thinking model, and goes nowhere that the message itself might not have. */
@@ -75,13 +74,7 @@ export function useTalk({ gateway, settings, commands, up, thread, daemon, gate,
   const send = async (words: Typed): Promise<boolean> => {
     if (answering) return false;
     const now = (home: HomeCommand[] | null) => usable(home, settings.commandsOff, PHONE_COMMANDS, !!song);
-    let settled: BeginSong | null = null;
-    const ask = async (command: Command, said: Typed): Promise<Choice> => {
-      const choice = await askFirst(command, said);
-      if (choice !== 'run' || command.id !== SONG_COMMAND.id) return choice;
-      settled = await song?.({ text: said, given: fits(command, said) ?? '' }) ?? null;
-      return settled ? 'run' : 'cancel';
-    };
+    const { ask, begin: settled } = songAsk(askFirst, song);
     try {
       return await sendTyped(words, {
         commands: now(commands),
@@ -89,7 +82,7 @@ export function useTalk({ gateway, settings, commands, up, thread, daemon, gate,
         gate,
         ask,
         chat: (said) => say(said, (to) => answers.send(to, said, how())),
-        run: (command, said) => say(said, (to) => runCommand(command, said, { thread: to, daemon, gateway, runs, song: () => settled?.(to, said) })),
+        run: (command, said) => say(said, (to) => runCommand(command, said, { thread: to, daemon, gateway, runs, song: () => settled()?.(to, said) })),
       });
     } catch {
       Alert.alert('Not sent', "This iPhone couldn't keep your message. Check that it has room left.");

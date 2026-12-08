@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanCode, ConnectError, findModels, Gateway, GatewayError, pair } from './gateway';
 
 // A real server on this machine, answering as gateway/tiinygate/server.py does.
@@ -277,6 +277,22 @@ describe('Gateway', () => {
     expect(seen[0].headers['x-allow']).toBe('home');
     expect((await g.job('j1')).state).toBe('making');
   });
+});
+
+it('a song has minutes to be sent in, and nothing else does', async () => {
+  vi.useFakeTimers();
+  try {
+    const never = { fetch: () => new Promise<never>(() => {}) };
+    let over = '';
+    new Gateway('http://localhost:1', 'k', never).startSong({ lyrics: 'la' }).catch(() => { over += 'song'; });
+    new Gateway('http://localhost:1', 'k', never).models().catch(() => { over += 'models'; });
+    await vi.advanceTimersByTimeAsync(170_000);
+    expect(over).toBe('models');
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(over).toBe('modelssong');
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 describe('commands', () => {

@@ -44,6 +44,7 @@ const REFUSED = new Map([
 ]);
 // And of a song.
 const SONG_UNSURE = "Your home computer didn't answer, so this song isn't being made, or can't be found.";
+const SONG_UNSENT = "The song didn't reach your home computer, so it isn't being made.";
 const SONG_GONE = 'Your home computer no longer has this song.';
 const SONG_FAILED = "The song couldn't be made.";
 const SONG_NOBODY = 'Nothing at home could make the song just now.';
@@ -68,6 +69,7 @@ export class Runs {
   readonly #songs: { songs: number, songBytes: number, finish: Ways['finish'] };
   readonly #starting = new Set<number>();
   readonly #fetching = new Map<number, Promise<void>>();
+  readonly #unknown = new Map<number, number>(); // how many times running home knew nothing of it
   readonly #tries = new Map<number, number>();
   readonly #seen = new Map<number, Seen>();
   readonly #told = new Set<() => void>();
@@ -82,14 +84,18 @@ export class Runs {
     this.#songs = { songs, songBytes, finish };
   }
 
-  /** Adds a bubble for it, and starts it: once, whatever happens. `song`: that is what it makes. */
-  begin(thread: number, words: string, name: string, start: () => Promise<Job>, song?: NewSong): void {
-    const id = this.#chats.beginRun(thread, words, name, song);
+  /** Adds a bubble for it, and starts it: once, whatever happens. `song`: that is what it makes, asked for under a name of its own, kept first, that finds it again. */
+  begin(thread: number, words: string, name: string, start: (request: string) => Promise<Job>, song?: NewSong): void {
+    const request = song ? newRequest() : '';
+    const id = this.#chats.beginRun(thread, words, name, song, request);
     this.#starting.add(id);
     this.#round();
-    (async () => start())().then(
+    (async () => start(request))().then(
       (job) => this.#hear(id, job),
-      (e) => this.#save(id, { state: 'failed', why: song ? whyNoSong(e) : whyNot(e) }),
+      (e) => {
+        if (!song) this.#save(id, { state: 'failed', why: whyNot(e) });
+        else if (!unanswered(e)) this.#save(id, { state: 'failed', why: whyNoSong(e) }); // else it may be being made: #step asks
+      },
     ).catch(() => {}).finally(() => { // the phone couldn't keep it: it is as if there had been no answer
       this.#starting.delete(id);
       if (this.#look?.thread === thread) this.#follow(id, this.#look);
@@ -177,7 +183,9 @@ export class Runs {
   async #step(run: Run, home: Home): Promise<boolean> {
     const id = run.message;
     if (run.state === 'starting') {
-      this.#save(id, { state: 'failed', why: this.#chats.song(id) ? SONG_UNSURE : UNSURE });
+      const song = this.#chats.song(id);
+      if (song?.request) return this.#find(song, home);
+      this.#save(id, { state: 'failed', why: song ? SONG_UNSURE : UNSURE });
       return true;
     }
     try {
@@ -202,6 +210,20 @@ export class Runs {
         if (tries >= TRIES) this.#see(id, { progress: 1, waiting: false, away: false, unfetched: true });
       } else this.#see(id, { ...(this.seen(id) ?? { progress: 0, waiting: false }), away: true });
       return false;
+    }
+  }
+
+  /** Asks after a song that was asked for, with no answer. Whether that got anywhere. */
+  async #find({ message: id, request }: Song, home: Home): Promise<boolean> {
+    try {
+      return this.#hear(id, await home.job(`asked-${request}`));
+    } catch (e) {
+      const unknown = e instanceof GatewayError && e.status === 404 && e.message === 'no such job';
+      const times = unknown ? (this.#unknown.get(id) ?? 0) + 1 : 0;
+      this.#unknown.set(id, times);
+      if (times >= TRIES) this.#save(id, { state: 'failed', why: SONG_UNSENT });
+      else if (!unknown) this.#see(id, { ...(this.seen(id) ?? { progress: 0, waiting: false }), away: true });
+      return times >= TRIES;
     }
   }
 
@@ -344,12 +366,17 @@ export class Runs {
 function whyNot(e: unknown): string {
   if (!(e instanceof GatewayError)) return FAILED;
   if (e.message === "the home computer can't read its commands") return "Your home computer can't read its commands now. Look at the commands page there.";
-  if (e.status === 0 || e.status >= 500) return UNSURE;
+  if (unanswered(e)) return UNSURE;
   return REFUSED.get(e.status) ?? `Your gateway couldn't do that (${e.status}).`;
 }
 
 function whyNoSong(e: unknown): string {
   if (!(e instanceof GatewayError)) return SONG_FAILED;
   if (e.status === 429) return SONG_BUSY;
-  return e.status === 0 || e.status >= 500 ? SONG_UNSURE : SONG_FAILED;
+  return SONG_FAILED;
 }
+
+const unanswered = (e: unknown): boolean => e instanceof GatewayError && (e.status === 0 || e.status >= 500);
+
+/** As the gateway has them: 32 of 0-9 and a-f. */
+const newRequest = (): string => Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('');

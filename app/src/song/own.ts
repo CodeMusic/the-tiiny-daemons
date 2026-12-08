@@ -87,6 +87,14 @@ export function looped(wav: Uint8Array, times: number, seconds = 0): Uint8Array 
   return out;
 }
 
+/** It at half the rate, and so half the size. */
+export function halved(wav: Uint8Array): Uint8Array {
+  const pcm = pcmOf(wav);
+  const half = new Int16Array(pcm.length >> 1);
+  for (let i = 0; i < half.length; i++) half[i] = (pcm[2 * i] + pcm[2 * i + 1]) >> 1;
+  return pcmWav(half, RATE / 2);
+}
+
 /** For how many seconds there is anything to hear in it. A WAV like melodyWav's; throws if given another kind. */
 export function* sounding(wav: Uint8Array): Generator<void, number> {
   const pcm = pcmOf(wav);

@@ -13,10 +13,10 @@ import { askOnce, type AskMind } from '../minds/ask';
 import type { Job, SongRequest } from '../net/gateway';
 import type { NewSong } from '../store/chats';
 import { sayable } from '../voice/words';
-import { bitByBit, looped, making, ownSong, secondsOf } from './own';
+import { bitByBit, halved, making, ownSong, secondsOf } from './own';
 
 export type Plan = { title: string, style: string, lyrics: string };
-/** What could make a song now: a singing door, which sings a verse and no more, or something that makes whole songs. */
+/** What could make a song now: a singing door, which sings a few short lines in the daemon's own voice, or something that makes whole songs. */
 export type Makers = { door: boolean, other: boolean };
 
 export class NoWords extends Error {}
@@ -39,13 +39,30 @@ const LONGEST_S = 120;
 
 export const asked = (text: string): boolean => fits(SONG_COMMAND, text) !== null;
 
-/** The words for a song, if they are in this: after "lyrics:", or three lines or more. Just as they were. */
+/** The words for a song, if they are in this: after "lyrics:", or three lines or more, less what asks for it. Just as they were. */
 export function lyricsIn(text: string): string | null {
   const told = /\blyrics[ \t]*:\s*/i.exec(text);
   if (told) return text.slice(told.index + told[0].length).trimEnd() || null;
-  const at = /^[^\n]*:[ \t]*\n+/.exec(text); // "with these words:"
-  const words = at ? text.slice(at[0].length) : text;
+  const words = withoutAsking(text);
   return words.split('\n').filter((l) => WORD.test(l)).length >= 3 ? words : null;
+}
+
+const SONG = /\b(?:make|write) a song\b/i;
+// "sing me a song", "sing about rain", "sing this", and not "sing me home".
+const SING = /(?:^[^\p{L}\p{N}]*sing|\bsing(?= (?:me|us)\b))(?: (?:me|us))?(?: (?:an?|the|this|these|that|it|about|some|something|one|your|my|with|for)\b|\s*[.,!:]*\s*$)/iu;
+const ENDS = /:[ \t]*$/;
+
+/** It, less what asks for it, which comes before the words and is never looked for among them. */
+function withoutAsking(text: string): string {
+  const [, blank, first, rest] = /^(\s*?)([^\n]*\S[^\n]*)(?:\n|$)([\s\S]*)$/.exec(text) ?? [];
+  if (first === undefined) return text;
+  if (!SONG.test(first) && !SING.test(first)) {
+    if (ENDS.test(first)) return rest.replace(/^(?:[ \t]*\n)+/, ''); // "with these words:"
+    return blank + first.replace(/^\s*sing\b(?! (?:me|us)\b)[ \t,:]*/i, '') + text.slice(blank.length + first.length);
+  }
+  const after = /:[ \t]+(\S.*)$/.exec(first);
+  if (after) return `${after[1]}\n${rest}`;
+  return rest.replace(/^(?:[ \t]*\n)+/, '').replace(/^[^\n]*:[ \t]*\n+/, ''); // and "in these words:"
 }
 
 const WORD = /[\p{L}\p{N}]/u;
@@ -60,20 +77,35 @@ type How = {
   cfg: MindConfig;
   /** The large thinking model, and whether it can be told to think or not. */
   model: string, thinking?: boolean;
-  /** There is only a singing door. */
-  short: boolean;
+  makers: Makers;
   signal?: AbortSignal;
 };
 
-/** The song for what was asked: in its words, if `given` (it, without what asks) is those, or the daemon's. Null: no words came. */
-export async function plan(daemon: Daemon, mind: Mind, text: string, given: string, { ask, cfg, model, thinking, short, signal }: How): Promise<Plan | null> {
-  const lyrics = lyricsIn(given);
-  if (lyrics) return { title: firstLine(lyrics), style: styleOf(daemon, mind, cfg), lyrics };
+/** The song for what was asked: in its words, if it has them, or the daemon's. Null: no words came. */
+export async function plan(daemon: Daemon, mind: Mind, text: string, { ask, cfg, model, thinking, makers, signal }: How): Promise<Plan | null> {
+  const given = lyricsIn(text);
+  if (given) return { title: firstLine(given), style: styleOf(daemon, mind, cfg), lyrics: given };
   const said = await askOnce(ask, {
-    ...who(daemon, mind, cfg), messages: [{ role: 'user', content: wordsFor(text, short) }], model, task: 'think', thinking, maxTokens: MAX_TOKENS,
+    ...who(daemon, mind, cfg), messages: [{ role: 'user', content: wordsFor(text, makers.door) }], model, task: 'think', thinking, maxTokens: MAX_TOKENS,
   }, { ms: PLAN_MS, most: ANSWER_MOST, signal });
   const read = said && planIn(said.text);
-  return read && { ...read, title: read.title || firstLine(read.lyrics), style: read.style || styleOf(daemon, mind, cfg) };
+  if (!read) return null;
+  const lyrics = makers.door ? fitted(daemon, read.lyrics) : read.lyrics;
+  return { title: read.title || firstLine(lyrics), style: read.style || styleOf(daemon, mind, cfg), lyrics };
+}
+
+const FEWEST = 4; // lines
+
+/** As many of a model's own lines as the daemon's own voice could sing; all of them, if it couldn't even sing a few. */
+function fitted(daemon: Daemon, lyrics: string): string {
+  const song = ownSong(daemon);
+  const lines = lyrics.split('\n');
+  for (let n = lines.length; n > 0; n--) {
+    const some = lines.slice(0, n).join('\n');
+    if (n < lines.length && linesOf(some).length < FEWEST) break;
+    if (song && verseOf(song, sayable(some))) return some.trimEnd();
+  }
+  return lyrics;
 }
 
 // Neither its entry nor what it says of itself: a model given those only says them back (daemons/prompt.ts).
@@ -88,8 +120,8 @@ function who({ name, types }: Daemon, mind: Mind, cfg: MindConfig): { system: st
 
 const ANSWER = 'Write new words of your own, never those of a song that exists. Answer with JSON only: {"title": two to five words, "style": up to fifteen words for a music model, such as its kind, instruments, pace and mood, "lyrics": the words, one sung line to a line}.';
 
-const wordsFor = (text: string, short: boolean): string =>
-  `I said to you: ${JSON.stringify(text.slice(0, ASKED_MOST))}\nWrite that song: ${short ? 'four short lines, of four to seven words each' : 'eight to twelve short lines, of four to eight words each'}, to be sung.`;
+const wordsFor = (text: string, door: boolean): string =>
+  `I said to you: ${JSON.stringify(text.slice(0, ASKED_MOST))}\nWrite that song: ${door ? 'eight short lines, of three or four words each' : 'eight to twelve short lines, of four to eight words each'}, to be sung.`;
 
 /** What a model wrote, as plain words and no more than so many. */
 function planIn(text: string): Plan | null {
@@ -131,20 +163,45 @@ export function check(daemon: Daemon, { lyrics }: Plan, makers: Makers): string 
 }
 
 /** It, to be kept; and, if only a voice comes, how often its melody is gone through behind that. */
-export function songOf(daemon: Daemon, { title, style, lyrics }: Plan): NewSong {
+export function songOf(daemon: Daemon, { title, style, lyrics }: Plan, door: boolean): NewSong {
   const song = ownSong(daemon);
-  return { daemon: daemon.id, title: title.trim() || firstLine(lyrics), style, lyrics, times: (song && verseOf(song, sayable(lyrics)))?.times ?? 1 };
+  return { daemon: daemon.id, title: title.trim() || firstLine(lyrics), style, lyrics, times: song ? shape(song, sayable(lyrics).trim(), door).times : 1 };
 }
 
 export type Verse = { notes: [number, number][], sung: [string, number][], times: number };
 
-/** The words set to its own melody, a line to each phrase, and the melody as many `times` as that takes. Null: not every word fits. */
+const MARKED = /(?![︀-️])\p{M}/u;
+
+/** The words set to its own melody, going on through it up to three `times`; twice, if they can. Null: not every word fits. */
 export function verseOf(song: SongPart, lyrics: string): Verse | null {
-  const lines = linesOf(lyrics);
-  const at = phrasesOf(song).length;
-  const out: Verse = { notes: [], sung: [], times: Math.ceil(lines.length / at) };
-  for (let i = 0; i < lines.length; i += at) {
-    const some = lines.slice(i, i + at);
+  const lines = linesOf(lyrics.normalize('NFC'));
+  if (!lines.length || lines.some((l) => MARKED.test(l))) return null; // what sings takes marks off letters
+  const need = Math.ceil(lines.length / phrasesOf(song).length);
+  for (const times of new Set([Math.min(need, 2), ...(need > 2 ? [3] : []), 1])) {
+    const verse = setOver(song, lines, times);
+    if (verse) return verse;
+  }
+  return null;
+}
+
+/** The lines set over so many times through it: one to a phrase, or where there are more, some together, by how long the phrase is. */
+function setOver(song: SongPart, lines: string[], times: number): Verse | null {
+  const room = Array.from({ length: times }, () => phrasesOf(song).map((p) => p.notes)).flat();
+  let slots = lines;
+  if (lines.length > room.length) {
+    const all = room.reduce((sum, n) => sum + n, 0);
+    let at = 0;
+    let sofar = 0;
+    slots = room.map((n, k) => {
+      sofar += n;
+      const to = Math.min(lines.length - (room.length - k - 1), Math.max(at + 1, Math.round((lines.length * sofar) / all)));
+      return lines.slice(at, at = to).join(' ');
+    });
+  }
+  const out: Verse = { notes: [], sung: [], times };
+  const each = room.length / times;
+  for (let i = 0; i < slots.length; i += each) {
+    const some = slots.slice(i, i + each);
     const set = setLines(song, 1, some);
     const want = some.join(' ').split(/\s+/).map(bare).filter((w) => WORD.test(w));
     if (!set || set.sung.length !== want.length || set.sung.some(([w], n) => w !== want[n])) return null;
@@ -156,30 +213,37 @@ export function verseOf(song: SongPart, lyrics: string): Verse | null {
 
 const bare = (word: string): string => word.replace(/[^\p{L}\p{N}'’.,;:!?-]/gu, ''); // as setLines leaves one
 
-/** How long a song of these words is: its melody so many times over, and what is left of the last second. */
-export function shape(song: SongPart, lyrics: string): { times: number, seconds: number } {
+/** How long a song of these words is: its melody so many times over, and what is left of the last second. `verse`: what a door, if there is one, can sing. */
+export function shape(song: SongPart, lyrics: string, door: boolean): { verse: Verse | null, times: number, seconds: number } {
+  const one = secondsOf(song);
+  const long = (times: number) => Math.max(SHORTEST_S, Math.ceil(times * one - 1e-6));
+  const verse = door ? verseOf(song, lyrics) : null;
+  if (verse) return { verse, times: verse.times, seconds: long(verse.times) };
   const lines = linesOf(lyrics);
   const count = Math.max(lines.length, lines.join(' ').split(/\s+/).length / 6);
-  const one = secondsOf(song);
   const want = Math.min(Math.max(LINE_S * (count + 1), SHORTEST_S), LONGEST_S);
   const times = Math.min(Math.ceil(want / one), Math.max(1, Math.floor(LONGEST_S / one)));
-  return { times, seconds: Math.ceil(times * one - 1e-6) };
+  return { verse, times, seconds: long(times) };
 }
 
-/** Has it made: the job that does. Throws NoWords, or whatever `start` does. */
-export async function make(daemon: Daemon, { title, style, lyrics }: Plan, recipe: string, start: (request: SongRequest) => Promise<Job>): Promise<Job> {
+/** `door`: there is one to sing it. `model`: the Tiiny's, if it comes to that. `request`: what to ask after it by. */
+type Making = { recipe: string, door: boolean, model: string, request: string };
+
+/** Has it made: the job that does. Its melody is sent once through, and small. Throws NoWords, or whatever `start` does. */
+export async function make(daemon: Daemon, { title, style, lyrics }: Plan, { recipe, door, model, request }: Making, start: (request: SongRequest) => Promise<Job>): Promise<Job> {
   const song = ownSong(daemon);
   const words = sayable(lyrics).trim();
   if (!song || !linesOf(words).length) throw new NoWords();
   const voice = sayable(recipe).trim();
-  const { times, seconds } = shape(song, words);
+  const { verse, times, seconds } = shape(song, words, door);
   const ever = new AbortController().signal;
-  const melody = looped(await bitByBit(making(song), ever), times, seconds);
-  const verse = verseOf(song, words);
+  const melody = halved(await bitByBit(making(song), ever));
   return start({
-    title: sayable(title), lyrics: words, seconds,
+    title: sayable(title), lyrics: words, seconds, melody_times: times,
     style: musicWords(`${sayable(style)}, sung clearly by one voice, vocals: ${voice}`).slice(0, CAPTION_MOST),
     melody_b64: await bitByBit(base64(melody), ever),
+    ...(model && { model }),
+    ...(request && { request }),
     ...(verse && { sing: { recipe: voice.slice(0, RECIPE_MOST), bpm: song.bpm, ring: SONGS.ring ?? 2.5, notes: verse.notes, sung: verse.sung } }),
   });
 }

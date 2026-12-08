@@ -20,7 +20,8 @@ let asked: string[];
 let job: () => Job | Promise<Job>;
 let file: () => Arriving;
 let finish: (made: string, name: string) => Promise<Uint8Array | null>;
-const home = { job: async (id: string) => { asked.push(`job ${id}`); return job(); }, jobFile: async (id: string) => { asked.push(`file ${id}`); return file(); } };
+let byRequest: () => Job | Promise<Job>;
+const home = { job: async (id: string) => { asked.push(`job ${id}`); return id.startsWith('asked-') ? byRequest() : job(); }, jobFile: async (id: string) => { asked.push(`file ${id}`); return file(); } };
 const files: Files = {
   make: (name) => { disk.set(name, []); return { write: (b) => { disk.get(name)!.push(...b); }, close: () => {} }; },
   remove: (name) => { disk.delete(name); },
@@ -28,7 +29,7 @@ const files: Files = {
 };
 const open = (most = {}) => new Runs(chats, files, { pauseMs: 1, mostMs: 5, idleMs: 30, finish: (song, name) => finish(song.made, name), ...most });
 const settle = (ms = 30) => new Promise((ok) => setTimeout(ok, ms));
-const begin = (start: () => Promise<Job> = async () => JOB) => {
+const begin = (start: (request: string) => Promise<Job> = async () => JOB) => {
   runs.begin(thread, 'sing me a song', 'Make a song', start, SONG);
   return chats.messages(thread).at(-1)!.id;
 };
@@ -41,6 +42,7 @@ beforeEach(() => {
   disk = new Map();
   asked = [];
   job = () => done();
+  byRequest = () => { throw new GatewayError(404, 'no such job'); };
   file = () => sent([1, 2, 3]);
   finish = async () => null;
   runs = open();
@@ -49,9 +51,10 @@ beforeEach(() => {
 describe('a song', () => {
   it('is kept from the first, with its words', () => {
     const id = begin();
-    expect(chats.song(id)).toEqual({ message: id, ...SONG, made: '', bytes: 0 });
-    expect(chats.songs(thread)).toEqual([chats.song(id)]);
-    expect(chats.messages(thread)).toMatchObject([{ role: 'asked', text: 'sing me a song' }, { role: 'ran', text: '' }]);
+    expect(chats.song(id)).toEqual({ message: id, ...SONG, request: expect.stringMatching(/^[0-9a-f]{32}$/), made: '', bytes: 0 });
+    expect(chats.song(begin())!.request).not.toBe(chats.song(id)!.request);
+    expect(chats.songs(thread)[0]).toEqual(chats.song(id));
+    expect(chats.messages(thread).slice(0, 2)).toMatchObject([{ role: 'asked', text: 'sing me a song' }, { role: 'ran', text: '' }]);
   });
 
   it('comes back as a sound, and what made it is nobody\'s words', async () => {
@@ -128,19 +131,61 @@ describe('a song', () => {
     job = () => { throw new GatewayError(404, 'no such job'); };
     const gone = begin();
     runs.look(thread, home);
-    await settle();
+    await settle(60);
     for (const id of [...ids, gone]) {
       expect(kept(id)).toMatchObject({ state: 'failed', why: expect.stringMatching(/song|busy/) });
       expect(kept(id).why).not.toMatch(/command|mind|\d/);
     }
   });
 
-  it('closed as it was being asked for says so, and is not asked for again', async () => {
-    begin(() => new Promise(() => {}));
-    runs = open();
-    runs.look(thread, home);
-    await settle();
-    expect(kept(chats.messages(thread).at(-1)!.id)).toMatchObject({ state: 'failed', why: expect.stringMatching(/song/) });
+  describe('asked for, with no answer to that', () => {
+    const lost = [['closed', () => new Promise<never>(() => {})], ['cut off', async () => { throw new GatewayError(0, ''); }], ['too slow', async () => { throw new GatewayError(504, ''); }]] as const;
+
+    it.each(lost)('is found by the name it was asked for under, and is made once (%s)', async (how, start) => {
+      let starts = 0;
+      let named = '';
+      const id = begin((request) => { starts++; named = request; return start(); });
+      await settle(5);
+      expect(named).toBe(chats.song(id)!.request);
+      if (how === 'closed') runs = open();
+      let n = 0;
+      byRequest = () => { if (n++ < 1) throw new GatewayError(0, ''); return JOB; };
+      runs.look(thread, home);
+      await settle(60);
+      expect(starts).toBe(1);
+      expect(asked[0]).toBe(`job asked-${named}`);
+      expect(asked).toContain('job j1');
+      expect(kept(id)).toMatchObject({ state: 'done', job: 'j1', file: `${id}.wav` });
+    });
+
+    it.each(lost)('that never got there says so, once that is sure, and is not asked for again (%s)', async (how, start) => {
+      let starts = 0;
+      const id = begin(() => { starts++; return start(); });
+      await settle(5);
+      if (how === 'closed') runs = open();
+      runs.look(thread, home);
+      await settle(60);
+      expect(kept(id)).toMatchObject({ state: 'failed', why: expect.stringMatching(/song didn't reach/) });
+      expect(asked.length).toBe(3);
+      expect(starts).toBe(1);
+    });
+
+    it('is waited for while home is away', async () => {
+      byRequest = () => { throw new GatewayError(0, ''); };
+      const id = begin(async () => { throw new GatewayError(0, ''); });
+      const off = runs.look(thread, home);
+      await settle(60);
+      off();
+      expect(kept(id).state).toBe('starting');
+      expect(runs.seen(id)).toMatchObject({ away: true });
+    });
+
+    it('a command is not', async () => {
+      runs.begin(thread, 'x', 'Beep', async () => { throw new GatewayError(0, ''); });
+      runs.look(thread, home);
+      await settle();
+      expect([chats.runs(thread)[0].state, asked]).toEqual(['failed', []]);
+    });
   });
 
   it('goes with its conversation', async () => {
@@ -196,4 +241,10 @@ it('every kind of sound that iOS plays is one', () => {
 it('an older phone has nowhere for songs, until it does', () => {
   sql.exec('DROP TABLE songs; PRAGMA user_version = 2');
   expect(new Chats(sql).songs(thread)).toEqual([]);
+});
+
+it('songs kept before they had names of their own are still there', () => {
+  sql.exec('ALTER TABLE songs DROP COLUMN request');
+  sql.run("INSERT INTO songs (message, daemon, title, style, lyrics, times, made, bytes) VALUES (9, 1, 'T', '', 'la', 1, 'song', 3)");
+  expect(new Chats(sql).song(9)).toMatchObject({ title: 'T', request: '' });
 });

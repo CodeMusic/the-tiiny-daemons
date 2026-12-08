@@ -5,12 +5,12 @@ import type { Plan } from './full';
 /** What there is to show. about: what is it to be of? wrong: no words came. `wrong`, with words, is what is wrong with them. */
 export type Stage = { is: 'about' | 'writing' | 'wrong' } | { is: 'words', plan: Plan, wrong: string | null };
 
-/** What was asked for, and that without what asks; or words it had before. Null: to be asked. */
-type Asked = { text: string, given: string } | { plan: Plan } | null;
+/** What was asked for; or words it had before. Null: to be asked. */
+type Asked = { text: string } | { plan: Plan } | null;
 
 const AGAIN = 'Try that song again.'; // DRAFT
 
-type How = { write(text: string, given: string, signal: AbortSignal): Promise<Plan | null>, check(plan: Plan): string | null };
+type How = { write(text: string, signal: AbortSignal): Promise<Plan | null>, check(plan: Plan): string | null };
 
 export class Desk {
   /** As of now: set by whoever shows it. */
@@ -18,7 +18,7 @@ export class Desk {
   readonly #told = new Set<() => void>();
   #now: Stage | null = null;
   #over: ((plan: Plan | null) => void) | null = null;
-  #asked = { text: '', given: '' };
+  #asked = '';
   #stop = new AbortController();
 
   now = (): Stage | null => this.#now;
@@ -29,7 +29,7 @@ export class Desk {
   };
 
   /** What was asked for. */
-  asked = (): string => this.#asked.text;
+  asked = (): string => this.#asked;
 
   /** The song settled on; null: none was. */
   open(asked: Asked): Promise<Plan | null> {
@@ -37,23 +37,23 @@ export class Desk {
     const settled = new Promise<Plan | null>((ok) => { this.#over = ok; });
     if (!asked) this.#show({ is: 'about' });
     else if ('plan' in asked) {
-      this.#asked = { text: AGAIN, given: '' };
+      this.#asked = AGAIN;
       this.#show({ is: 'words', plan: asked.plan, wrong: null });
     }
-    else this.#write(asked.text, asked.given);
+    else this.#write(asked.text);
     return settled;
   }
 
   /** It is to be of this. DRAFT words, shown as what the person said. */
   about(what: string): void {
     if (this.#now?.is !== 'about') return;
-    const given = what.trim();
-    this.#write(!given ? 'Sing me a song.' : given.includes('\n') ? `Sing this:\n${given}` : `Sing me a song about ${given}`, given);
+    const said = what.trim();
+    this.#write(!said ? 'Sing me a song.' : said.includes('\n') ? `Sing this:\n${said}` : `Sing me a song about ${said}`);
   }
 
   /** Its words are asked for again. */
   again(): void {
-    if (this.#now?.is === 'wrong') this.#write(this.#asked.text, this.#asked.given);
+    if (this.#now?.is === 'wrong') this.#write(this.#asked);
   }
 
   /** The person will write them. */
@@ -77,13 +77,13 @@ export class Desk {
     this.#end(null);
   }
 
-  async #write(text: string, given: string): Promise<void> {
-    this.#asked = { text, given };
+  async #write(text: string): Promise<void> {
+    this.#asked = text;
     const stop = this.#stop = new AbortController();
     this.#show({ is: 'writing' });
     let plan: Plan | null = null;
     try {
-      plan = await this.how?.write(text, given, stop.signal) ?? null;
+      plan = await this.how?.write(text, stop.signal) ?? null;
     } catch {
       // no words came
     }

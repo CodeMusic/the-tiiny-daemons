@@ -6,7 +6,7 @@ import { backed, looped, melodyWav, ownSong, RATE, secondsOf, sounding } from '.
 
 const cub = daemonOf(1)!;
 const part = ownSong(cub)!;
-const song = (made: 'voice' | 'song', times = 2) => ({ message: 1, daemon: 1, title: '', style: '', lyrics: 'la', times, made, bytes: 0 });
+const song = (made: 'voice' | 'song', times = 2) => ({ message: 1, daemon: 1, title: '', style: '', lyrics: 'la', times, made, bytes: 0, request: '' });
 const tone = (seconds: number, loud = 0.3) => pcmWav(Array.from({ length: Math.round(seconds * RATE) }, (_, i) => loud * Math.sin(i / 10)), RATE);
 const whole = <T>(g: Generator<void, T>): T => { for (;;) { const s = g.next(); if (s.done) return s.value; } };
 
@@ -29,8 +29,9 @@ describe('a song that has come', () => {
     await expect(finished(song('voice'), async () => new Uint8Array(3))).rejects.toMatchObject({ how: 'unreadable' });
   });
 
-  it('where nothing can be read is trusted', async () => {
-    expect(await finished(song('voice'), null)).toBe(null);
+  it('where nothing can be read is trusted, if it is whole; a voice with no melody is no song', async () => {
+    expect(await finished(song('song'), null)).toBe(null);
+    await expect(finished(song('voice'), null)).rejects.toMatchObject({ how: 'unreadable' });
   });
 });
 

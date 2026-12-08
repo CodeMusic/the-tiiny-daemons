@@ -5,7 +5,7 @@ import type { Axis, Mind } from '../mind/types';
 import type { AskMind, Question } from '../minds/ask';
 import { Gateway, type Job, type SongRequest } from '../net/gateway';
 import { defaultSettings } from '../store/settings';
-import { asked, check, lyricsIn, make, NoWords, plan, shape, songOf, verseOf } from './full';
+import { asked, check, lyricsIn, type Makers, make, NoWords, plan, shape, songOf, verseOf } from './full';
 import { ownSong, secondsOf } from './own';
 
 const cub = daemonOf(1)!;
@@ -25,7 +25,7 @@ const around = (say: string | ((q: Question) => string)) => {
     hear({ text });
     return { text, by: 'tiiny' };
   };
-  return { questions, how: { ask, cfg, model: 'big', thinking: false, short: false } };
+  return { questions, how: { ask, cfg, model: 'big', thinking: false, makers: { door: false, other: true } as Makers } };
 };
 const JOB: Job = { id: 'j', kind: 'song', state: 'queued', progress: 0, by: '', text: '', mime: '', error: null };
 
@@ -45,6 +45,27 @@ describe('lyricsIn', () => {
     expect(lyricsIn(words)).toBe(words);
     expect(lyricsIn(`with these words:\n${four}`)).toBe(four);
   });
+  const three = 'Oh the river\nsing me home\nto the sea';
+  it.each([
+    ['after "lyrics:", though they have what asks in them', `My lyrics:\n${three}`],
+    ['after what asks', `Sing me a song with these words:\n${three}`],
+    ['after a request that says what it is of', `Make a song about rain\n${three}`],
+    ['and after how, too', `Please write a song about rain\nin these words:\n${three}`],
+    ['after "sing this"', `Sing this\n\n${three}`],
+    ['after "sing" alone', `sing\n${three}`],
+    ['with the first on the same line', `sing: ${three}`],
+    ['with the first after what it is of', `Make a song about rain: ${three}`],
+    ['with the first after "sing"', `sing ${three}`],
+    ['with nothing before', three],
+    ['with a blank line first', `\n${three}`],
+  ])('are just those, %s', (_, text) => expect(lyricsIn(text)!.trim()).toBe(three));
+
+  it('and a request is never one of them', () => {
+    expect(lyricsIn('Make a song about rain\none\ntwo')).toBe(null);
+    expect(lyricsIn('Make a song about rain\none\ntwo\nthree')).toBe('one\ntwo\nthree');
+    expect(lyricsIn('Sing about the 10:30 train\nslow\nsad')).toBe(null);
+  });
+
   it('and two lines are only a request', () => {
     expect(lyricsIn('about the rain\n\nand the sea')).toBe(null);
     expect(lyricsIn('like this:\none\ntwo')).toBe(null);
@@ -56,7 +77,7 @@ describe('plan', () => {
   it('gives back lyrics that were given unchanged, and asks nobody', async () => {
     const { questions, how } = around('no');
     const words = 'My  DAEMONS — “ünder” _the_ hill\n\n[chorus]\nla (la)\nla';
-    const got = await plan(cub, blank(), `sing ${words}`, words, how);
+    const got = await plan(cub, blank(), `Sing this:\n${words}`, how);
     expect(got!.lyrics).toBe(words);
     expect(got!.title).toBe('My DAEMONS — “ünder” _the_ hill');
     expect(got!.style).toBeTruthy();
@@ -66,7 +87,7 @@ describe('plan', () => {
   it('with none, asks the large model as the daemon is, not thinking, and only so long', async () => {
     const { questions, how } = around(JSON.stringify({ title: 'Rain', style: 'slow folk', lyrics: four }));
     const mind = blank({ p: { O: 8, C: 0, E: 0, A: 0, N: 0 }, sad: 9 });
-    expect(await plan(cub, mind, 'sing me a song about the rain', 'me a song about the rain', how)).toEqual({ title: 'Rain', style: 'slow folk', lyrics: four });
+    expect(await plan(cub, mind, 'sing me a song about the rain', how)).toEqual({ title: 'Rain', style: 'slow folk', lyrics: four });
     const [q] = questions;
     expect(q).toMatchObject({ model: 'big', thinking: false, task: 'think' });
     expect(q.maxTokens).toBeLessThanOrEqual(800);
@@ -81,7 +102,7 @@ describe('plan', () => {
   it('never gives it its own words to recite', async () => {
     for (const daemon of DAEMONS.slice(0, 40)) {
       const { questions, how } = around('{}');
-      await plan(daemon, blank(), 'sing', '', how);
+      await plan(daemon, blank(), 'sing', how);
       for (const text of [questions[0].system, questions[0].shortSystem]) for (const words of [daemon.said, daemon.entry]) if (words) expect(text).not.toContain(words.slice(0, 30));
     }
   });
@@ -93,40 +114,40 @@ describe('plan', () => {
     ['with real line breaks in it', '{"title":"T","style":"S","lyrics":"a b\nc d"}'],
     ['with markdown and things unseen', '{"title":"**T**","style":"S","lyrics":"# a​ b\\n* c d\\u202e\\u0007"}'],
   ])('reads an answer %s', async (_, text) => {
-    expect(await plan(cub, blank(), 'sing', '', around(text).how)).toEqual({ title: 'T', style: 'S', lyrics: 'a b\nc d' });
+    expect(await plan(cub, blank(), 'sing', around(text).how)).toEqual({ title: 'T', style: 'S', lyrics: 'a b\nc d' });
   });
 
   it('keeps what a model says within bounds', async () => {
-    const got = (await plan(cub, blank(), 'sing', '', around(JSON.stringify({ title: 'x y '.repeat(60), style: 'z, '.repeat(400), lyrics: 'la la la la\n'.repeat(90) })).how))!;
+    const got = (await plan(cub, blank(), 'sing', around(JSON.stringify({ title: 'x y '.repeat(60), style: 'z, '.repeat(400), lyrics: 'la la la la\n'.repeat(90) })).how))!;
     expect(got.title.length).toBeLessThanOrEqual(60);
     expect(got.style.length).toBeLessThanOrEqual(300);
     expect(got.lyrics.split('\n').length).toBeLessThanOrEqual(24);
-    const one = (await plan(cub, blank(), 'sing', '', around(JSON.stringify({ lyrics: 'a'.repeat(5000) })).how))!;
+    const one = (await plan(cub, blank(), 'sing', around(JSON.stringify({ lyrics: 'a'.repeat(5000) })).how))!;
     expect(one.lyrics.length).toBeLessThanOrEqual(1500);
   });
 
   it('has a title and a style of its own when the model has none', async () => {
-    const got = (await plan(cub, blank(), 'sing', '', around(JSON.stringify({ lyrics: four })).how))!;
+    const got = (await plan(cub, blank(), 'sing', around(JSON.stringify({ lyrics: four })).how))!;
     expect(got.title).toBe('Rain on the window');
     expect(got.style).toContain(part.key);
   });
 
   it.each(['', 'I would rather not.', '{"title":"T","lyrics":""}', '{"lyrics":"...\\n—"}', '{"lyrics":7}', '[]'])('is nothing, if no words came (%s)', async (text) => {
-    expect(await plan(cub, blank(), 'sing', '', around(text).how)).toBe(null);
+    expect(await plan(cub, blank(), 'sing', around(text).how)).toBe(null);
   });
 
   it('is nothing, if the model fails or runs on, and stops when told to', async () => {
     const fails: AskMind = async () => { throw new Error('x'); };
-    expect(await plan(cub, blank(), 'sing', '', { ...around('').how, ask: fails })).toBe(null);
+    expect(await plan(cub, blank(), 'sing', { ...around('').how, ask: fails })).toBe(null);
     const on: AskMind = async (_, hear, signal) => {
       while (!signal.aborted) { hear({ thinking: 'x'.repeat(500) }); await new Promise((ok) => setTimeout(ok, 0)); }
       throw new Error('stopped');
     };
-    expect(await plan(cub, blank(), 'sing', '', { ...around('').how, ask: on })).toBe(null);
+    expect(await plan(cub, blank(), 'sing', { ...around('').how, ask: on })).toBe(null);
     let left = false;
     const hang: AskMind = (_, __, signal) => new Promise((_ok, no) => signal.addEventListener('abort', () => { left = true; no(new Error('stopped')); }));
     const stop = new AbortController();
-    const going = plan(cub, blank(), 'sing', '', { ...around('').how, ask: hang, signal: stop.signal });
+    const going = plan(cub, blank(), 'sing', { ...around('').how, ask: hang, signal: stop.signal });
     stop.abort();
     expect(await going).toBe(null);
     expect(left).toBe(true);
@@ -134,13 +155,20 @@ describe('plan', () => {
 });
 
 describe('a verse, set to its own melody', () => {
+  const eight = 'the gutters hum tonight\na river finds me\nI count the drops\nand each one talks\noh stay a while\na puddle for me\nthe window is wet\nI read in bed';
+  const beats = (notes: readonly (readonly number[])[]) => notes.reduce((t, [, b]) => t + b, 0);
+
   it('has every word, in order, and keeps its time', () => {
     const v = verseOf(part, four)!;
     expect(v.sung.map(([w]) => w).join(' ')).toBe('Rain on the window Rain on the stair Soft little footsteps Going nowhere');
-    expect(v.sung.every(([, at], i) => at < v.notes.length && (i === 0 ? at === 0 : at > v.sung[i - 1][1]))).toBe(true);
     expect(v.times).toBe(2); // two phrases in it, and four lines
-    const beats = v.notes.reduce((t, [, b]) => t + b, 0);
-    expect(beats).toBeCloseTo(2 * part.notes.reduce((t, [, b]) => t + b, 0));
+    expect(beats(v.notes)).toBeCloseTo(2 * beats(part.notes));
+  });
+  it('goes on through the melody again: eight short lines in two rounds, or else three or one', () => {
+    const all = DAEMONS.map((d) => verseOf(ownSong(d)!, eight)?.times);
+    expect(all).not.toContain(undefined);
+    expect(new Set(all)).toEqual(new Set([2, 3]));
+    expect(all.filter((t) => t === 2).length).toBeGreaterThan(380);
   });
   it('leaves out what is only a label', () => {
     expect(verseOf(part, '[verse]\nRain on the window\n(chorus)\nRain')!.sung.map(([w]) => w)).toEqual(['Rain', 'on', 'the', 'window', 'chorus', 'Rain']);
@@ -151,34 +179,74 @@ describe('a verse, set to its own melody', () => {
     expect(verseOf(part, `rain ${'o'.repeat(30)}\nrain`)).toBe(null);
     expect(verseOf(part, '[verse]\n—')).toBe(null);
   });
-  it.each(DAEMONS.map((d) => [d.name, d] as const))("%s's never asks the door for what it can't do", (_, d) => {
-    const v = verseOf(ownSong(d)!, four);
-    if (!v) return;
-    expect(v.notes.length).toBeLessThanOrEqual(64);
-    expect(v.sung.length).toBeLessThanOrEqual(48);
-    expect(v.notes.every(([m, b]) => m >= 24 && m <= 108 && b > 0 && b <= 16)).toBe(true);
+  it('or any of one: what is written with marks of its own the door would spoil', () => {
+    for (const words of ['बारिश की रात', 'ฝนตกที่บ้าน', 'café q̃']) expect(verseOf(part, words)).toBe(null);
+    expect(verseOf(part, 'café olé ❤️')!.sung.map(([w]) => w)).toEqual(['café', 'olé']);
   });
-  it('most can sing four short lines', () => {
-    expect(DAEMONS.filter((d) => verseOf(ownSong(d)!, four)).length).toBeGreaterThan(380);
+  it.each(DAEMONS.map((d) => [d.name, d] as const))("%s's never asks the door for what it can't do", (_, d) => {
+    for (const words of ['la', four, eight, `${eight}\n${four}`]) {
+      const v = verseOf(ownSong(d)!, words);
+      if (!v) continue;
+      expect(v.times).toBeLessThanOrEqual(3);
+      expect(v.notes.length).toBeLessThanOrEqual(64);
+      expect(v.sung.length).toBeLessThanOrEqual(48);
+      expect(v.sung.every(([w, at], i) => w.length <= 24 && at < v.notes.length && (i === 0 ? at === 0 : at > v.sung[i - 1][1]))).toBe(true);
+      expect(v.notes.every(([m, b]) => m >= 24 && m <= 108 && b > 0 && b <= 16)).toBe(true);
+      expect(beats(v.notes)).toBeLessThanOrEqual(v.times * beats(ownSong(d)!.notes) + 1e-6);
+      expect(v.sung.map(([w]) => w).join(' ')).toBe(words.replace(/\n/g, ' '));
+    }
+  });
+});
+
+describe('with a singing door, the daemon writes what it can sing in its own voice', () => {
+  const said = (lyrics: string) => around(JSON.stringify({ title: 'T', style: 'S', lyrics }));
+  const lines = (n: number, words: string) => Array(n).fill(words).join('\n');
+
+  it.each([true, false])('whatever else is there (%s)', async (other) => {
+    const { questions, how } = said(lines(8, 'the rain is here'));
+    const got = (await plan(cub, blank(), 'sing', { ...how, makers: { door: true, other } }))!;
+    expect(questions[0].messages[0].content).toMatch(/eight short lines, of three or four words/);
+    expect(verseOf(part, got.lyrics)).not.toBe(null);
+    const sent: SongRequest[] = [];
+    await make(cub, got, { recipe: 'v', door: true, model: '', request: '' }, async (r) => { sent.push(r); return JOB; });
+    expect(sent[0].sing).toBeDefined();
+  });
+  it('and without one, writes a longer song', async () => {
+    const { questions, how } = said(four);
+    await plan(cub, blank(), 'sing', { ...how, makers: { door: false, other: true } });
+    expect(questions[0].messages[0].content).toMatch(/eight to twelve/);
+  });
+  it('and keeps only as many of its own lines as fit, if it went on', async () => {
+    const got = (await plan(cub, blank(), 'sing', { ...said(`[verse]\n${lines(14, 'the rain is here')}`).how, makers: { door: true, other: true } }))!;
+    expect(verseOf(part, got.lyrics)).not.toBe(null);
+    expect(got.lyrics.split('\n').filter((l) => !l.startsWith('[')).length).toBeGreaterThanOrEqual(8);
+  });
+  it('but never fewer of those it was given', async () => {
+    const words = lines(14, 'the rain is here');
+    expect((await plan(cub, blank(), `sing this:\n${words}`, { ...said('').how, makers: { door: true, other: true } }))!.lyrics).toBe(words);
   });
 });
 
 it('songOf is what is kept of it: its words as they are, a title, and its melody as often as they are sung', () => {
-  expect(songOf(cub, { title: ' ', style: 's', lyrics: `[verse]\n${four}` })).toEqual({ daemon: 1, title: 'Rain on the window', style: 's', lyrics: `[verse]\n${four}`, times: 2 });
-  expect(songOf(cub, { title: 'T', style: '', lyrics: 'a line of it\n'.repeat(14) })).toMatchObject({ title: 'T', times: 1 });
+  expect(songOf(cub, { title: ' ', style: 's', lyrics: `[verse]\n${four}` }, true)).toEqual({ daemon: 1, title: 'Rain on the window', style: 's', lyrics: `[verse]\n${four}`, times: 2 });
+  expect(songOf(cub, { title: 'T', style: '', lyrics: 'a line of it\n'.repeat(14) }, true).title).toBe('T');
 });
 
 describe('shape', () => {
   it('is whole seconds, and long enough for the words, within reason', () => {
     for (const d of DAEMONS) {
       const p = ownSong(d)!;
-      const [short, long, longest] = ['la', four, 'a line of it\n'.repeat(100)].map((l) => shape(p, l));
+      const [short, long, longest] = ['la', four, 'a line of it\n'.repeat(100)].map((l) => shape(p, l, false));
       for (const { seconds, times } of [short, long, longest]) {
         expect(seconds).toBe(Math.ceil(times * secondsOf(p) - 1e-6));
         expect(seconds).toBeGreaterThanOrEqual(10);
         expect(seconds).toBeLessThanOrEqual(121);
       }
       expect(long.seconds).toBeGreaterThanOrEqual(16);
+      const sung = shape(p, four, true); // the same rounds, whoever sings them
+      expect(sung.times).toBe(verseOf(p, four)!.times);
+      expect(sung.times).toBe(songOf(d, { title: '', style: '', lyrics: four }, true).times);
+      expect(sung.seconds).toBe(Math.max(10, Math.ceil(sung.times * secondsOf(p) - 1e-6)));
     }
   });
 });
@@ -200,9 +268,9 @@ describe('check', () => {
 describe('make', () => {
   const sent: SongRequest[] = [];
   const start = async (r: SongRequest) => { sent.push(r); return JOB; };
-  const go = async (lyrics: string, recipe = 'A small bright voice.') => {
+  const go = async (lyrics: string, recipe = 'A small bright voice.', door = true) => {
     sent.length = 0;
-    await make(cub, { title: 'Rain', style: 'slow folk', lyrics }, recipe, start);
+    await make(cub, { title: 'Rain', style: 'slow folk', lyrics }, { recipe, door, model: 'a/music', request: 'f'.repeat(32) }, start);
     return sent[0];
   };
 
@@ -212,17 +280,33 @@ describe('make', () => {
   });
 
   it("sends the words, with the daemon's melody exactly as long as the song", async () => {
+    for (const door of [true, false]) {
+      const r = await go(four, '', door);
+      const { times, seconds } = shape(part, four, door);
+      expect(r).toMatchObject({ title: 'Rain', lyrics: four, seconds, melody_times: times, model: 'a/music', request: 'f'.repeat(32) });
+      const wav = Buffer.from(r.melody_b64!, 'base64');
+      expect(wav.subarray(0, 4).toString()).toBe('RIFF');
+      expect(wav.readUInt32LE(40)).toBe(wav.length - 44);
+      const rate = wav.readUInt32LE(24);
+      expect(rate).toBe(11025);
+      expect((wav.length - 44) / 2 / rate).toBeCloseTo(secondsOf(part), 2); // once: the gateway goes through it again
+    }
     const r = await go(four);
-    expect(r).toMatchObject({ title: 'Rain', lyrics: four, seconds: shape(part, four).seconds });
-    const wav = Buffer.from(r.melody_b64!, 'base64');
-    expect(wav.subarray(0, 4).toString()).toBe('RIFF');
-    expect(wav.readUInt32LE(40)).toBe(wav.length - 44);
-    expect((wav.length - 44) / 2 / 22050).toBe(r.seconds);
-    const one = Math.round(secondsOf(part) * 22050) * 2;
-    expect(wav.subarray(44, 44 + one).equals(wav.subarray(44 + one, 44 + 2 * one))).toBe(true); // again and again
     expect(r.style).toContain('slow folk');
     expect(r.style).toMatch(/sung/);
     expect(r.style!.length).toBeLessThanOrEqual(400);
+  });
+
+  it('sends little enough for a slow line, however long the song', async () => {
+    let most = 0;
+    for (const d of [...DAEMONS].sort((a, b) => secondsOf(ownSong(b)!) - secondsOf(ownSong(a)!)).slice(0, 3)) {
+      await make(d, { title: 'T', style: 'S', lyrics: 'a line of it\n'.repeat(40) }, { recipe: 'v', door: false, model: '', request: '' }, async (r) => { most = Math.max(most, JSON.stringify(r).length); return JOB; });
+    }
+    expect(most).toBeLessThan(700_000);
+  });
+
+  it('asks for no voice of its own where nothing has one', async () => {
+    expect((await go(four, 'v', false)).sing).toBeUndefined();
   });
 
   it('sends a verse to be sung too, when every word fits', async () => {
@@ -244,7 +328,7 @@ describe('make', () => {
   it('goes to the gateway under whatever it is told', async () => {
     const heads: unknown[] = [];
     const gateway = new Gateway('http://localhost:1', 'k', { fetch: async (_, init) => { heads.push(init.headers); return new Response(JSON.stringify(JOB)); } });
-    await make(cub, { title: '', style: '', lyrics: 'la' }, '', (r) => gateway.startSong(r, { allow: 'tiiny' }));
+    await make(cub, { title: '', style: '', lyrics: 'la' }, { recipe: '', door: true, model: '', request: '' }, (r) => gateway.startSong(r, { allow: 'tiiny' }));
     expect(heads[0]).toMatchObject({ 'X-Allow': 'tiiny' });
   });
 });

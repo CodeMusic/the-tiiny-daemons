@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { Desk } from './desk';
-import type { Plan } from './full';
+import { PHONE_COMMANDS, sendTyped, type Choice, type Typed } from '../commands/run';
+import { daemonOf } from '../daemons/catalog';
+import { plan, type Plan } from './full';
+import { songAsk } from './asking';
 
 const RAIN: Plan = { title: 'Rain', style: 'slow', lyrics: 'rain\nrain' };
 const settle = () => new Promise((ok) => setTimeout(ok, 0));
@@ -23,8 +26,8 @@ beforeEach(() => {
   wrong = null;
   write = async () => RAIN;
   desk.how = {
-    write: (text, given, signal) => {
-      wrote.push(`${text}|${given}`);
+    write: (text, signal) => {
+      wrote.push(text);
       signal.addEventListener('abort', () => { stopped++; });
       return write(text);
     },
@@ -34,9 +37,9 @@ beforeEach(() => {
 
 describe('a song at the desk', () => {
   it('has its words written, shown, and made only once they are said yes to', async () => {
-    open({ text: 'sing of rain', given: 'of rain' });
+    open({ text: 'sing of rain' });
     expect(desk.now()).toEqual({ is: 'writing' });
-    expect(wrote).toEqual(['sing of rain|of rain']);
+    expect(wrote).toEqual(['sing of rain']);
     await settle();
     expect(desk.now()).toEqual({ is: 'words', plan: RAIN, wrong: null });
     await settle();
@@ -48,7 +51,7 @@ describe('a song at the desk', () => {
   });
 
   it('is made in the words as they were changed', async () => {
-    open({ text: 'sing', given: '' });
+    open({ text: 'sing' });
     await settle();
     desk.edit({ lyrics: ' snow \n\nsnow' });
     desk.edit({ title: 'Snow' });
@@ -59,12 +62,12 @@ describe('a song at the desk', () => {
 
   it('cancelled, is nothing, at any time', async () => {
     write = () => new Promise(() => {});
-    open({ text: 'sing', given: '' });
+    open({ text: 'sing' });
     desk.no();
     await settle();
     expect([out, desk.now(), stopped]).toEqual([[null], null, 1]);
     write = async () => RAIN;
-    open({ text: 'sing', given: '' });
+    open({ text: 'sing' });
     await settle();
     desk.no();
     desk.yes();
@@ -75,7 +78,7 @@ describe('a song at the desk', () => {
   it('cancelled, shows no words that come late', async () => {
     let come = (_: Plan) => {};
     write = () => new Promise((ok) => { come = ok; });
-    open({ text: 'sing', given: '' });
+    open({ text: 'sing' });
     desk.no();
     come(RAIN);
     await settle();
@@ -83,7 +86,7 @@ describe('a song at the desk', () => {
   });
 
   it('whose words are no good says why, and is not made until they are', async () => {
-    open({ text: 'sing', given: '' });
+    open({ text: 'sing' });
     await settle();
     wrong = 'too long';
     desk.yes();
@@ -100,7 +103,7 @@ describe('a song at the desk', () => {
 
   it.each([async () => null, async () => { throw new Error('x'); }])('whose words did not come says so, once, and can try again', async (fails) => {
     write = fails;
-    open({ text: 'sing of rain', given: 'of rain' });
+    open({ text: 'sing of rain' });
     await settle();
     expect(desk.now()).toEqual({ is: 'wrong' });
     desk.yes();
@@ -109,13 +112,13 @@ describe('a song at the desk', () => {
     expect(desk.now()).toEqual({ is: 'writing' });
     await settle();
     expect(desk.now()).toMatchObject({ is: 'words' });
-    expect(wrote).toEqual(['sing of rain|of rain', 'sing of rain|of rain']);
+    expect(wrote).toEqual(['sing of rain', 'sing of rain']);
     expect(out).toEqual([]);
   });
 
   it('or be written by the person', async () => {
     write = async () => null;
-    open({ text: 'sing', given: '' });
+    open({ text: 'sing' });
     await settle();
     desk.mine();
     expect(desk.now()).toEqual({ is: 'words', plan: { title: '', style: '', lyrics: '' }, wrong: null });
@@ -127,14 +130,14 @@ describe('a song at the desk', () => {
     expect(wrote).toEqual([]);
     desk.about('  the rain ');
     await settle();
-    expect(wrote).toEqual(['Sing me a song about the rain|the rain']);
+    expect(wrote).toEqual(['Sing me a song about the rain']);
   });
 
   it('of nothing in particular, too', async () => {
     open(null);
     desk.about(' ');
     await settle();
-    expect(wrote).toEqual(['Sing me a song.|']);
+    expect(wrote).toEqual(['Sing me a song.']);
   });
 
   it('can begin with words it had before', () => {
@@ -154,9 +157,44 @@ describe('a song at the desk', () => {
   it('tells whoever looks', async () => {
     let told = 0;
     desk.subscribe(() => { told++; });
-    open({ text: 'sing', given: '' });
+    open({ text: 'sing' });
     await settle();
     desk.no();
     expect(told).toBe(3);
+  });
+});
+
+describe('what was typed, all the way to the words shown', () => {
+  const type = async (words: string, choice: Choice = 'run', settles = true) => {
+    const did: string[] = [];
+    const none = async () => { throw new Error('nobody is to be asked'); };
+    desk.how = {
+      check: () => null,
+      write: (text, signal) => plan(daemonOf(1)!, { p: {}, m: {} } as never, text, { ask: none, cfg: {} as never, model: '', makers: { door: true, other: true }, signal }).catch(() => null),
+    };
+    const { ask, begin } = songAsk(async () => choice, async (asked) => {
+      const going = desk.open(asked);
+      await settle();
+      const stage = desk.now();
+      did.push(stage?.is === 'words' ? `words ${stage.plan.lyrics}` : `${stage?.is}`);
+      if (settles) desk.yes(); else desk.no();
+      const song = await going;
+      return song && ((_, said) => did.push(`made ${song.lyrics} for ${said}`));
+    });
+    const sent = await sendTyped(words as Typed, {
+      commands: PHONE_COMMANDS, fresh: async () => PHONE_COMMANDS, gate: { busy: false }, ask, chat: () => did.push('chat'),
+      run: (_, said) => begin()?.(1, said),
+    });
+    return { did, sent };
+  };
+  const three = 'Oh the river\nsing me home\nto the sea';
+
+  it.each([`My lyrics:\n${three}`, `Make a song about rain\n${three}`, `Sing this:\n${three}`])('no word is lost, and none is added: %j', async (words) => {
+    expect(await type(words)).toEqual({ sent: true, did: [`words ${three}`, `made ${three} for ${words}`] });
+  });
+  it('thought better of makes nothing', async () => {
+    expect(await type(`My lyrics:\n${three}`, 'run', false)).toEqual({ sent: false, did: [`words ${three}`] });
+    expect(await type(`My lyrics:\n${three}`, 'cancel')).toEqual({ sent: false, did: [] });
+    expect(await type(`My lyrics:\n${three}`, 'chat')).toEqual({ sent: true, did: ['chat'] });
   });
 });

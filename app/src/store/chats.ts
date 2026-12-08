@@ -12,10 +12,10 @@ export type Run = { message: number, name: string, job: string, state: 'starting
 
 /**
  * A song's part of its 'ran' message. `daemon` is its number, and `times` how often its melody is gone through if only a voice comes.
- * `made`, once it is, is which came: that voice, or a song that is whole. `bytes` is what it takes up.
+ * `made`, once it is, is which came: that voice, or a song that is whole. `bytes` is what it takes up. `request` is what home is asked after it by, until it says how.
  */
-export type Song = { message: number, daemon: number, title: string, style: string, lyrics: string, times: number, made: '' | 'voice' | 'song', bytes: number };
-export type NewSong = Omit<Song, 'message' | 'made' | 'bytes'>;
+export type Song = { message: number, daemon: number, title: string, style: string, lyrics: string, times: number, made: '' | 'voice' | 'song', bytes: number, request: string };
+export type NewSong = Omit<Song, 'message' | 'made' | 'bytes' | 'request'>;
 
 /** What a daemon said of what a command did: `message` is the 'ran' one. Only ever shown: it is in no conversation that a model is sent. */
 export type Retelling = { message: number, text: string, by: string };
@@ -39,8 +39,8 @@ const TABLES = `
   CREATE TABLE IF NOT EXISTS retellings (message INTEGER PRIMARY KEY, text TEXT NOT NULL, "by" TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS songs (
     message INTEGER PRIMARY KEY, daemon INTEGER NOT NULL, title TEXT NOT NULL, style TEXT NOT NULL, lyrics TEXT NOT NULL, times INTEGER NOT NULL,
-    made TEXT NOT NULL, bytes INTEGER NOT NULL);
-  PRAGMA user_version = 3;
+    made TEXT NOT NULL, bytes INTEGER NOT NULL, request TEXT NOT NULL DEFAULT '');
+  PRAGMA user_version = 4;
 `;
 
 export class Chats {
@@ -51,6 +51,7 @@ export class Chats {
     this.#sql = sql;
     this.#now = now;
     sql.exec(TABLES);
+    if (!sql.all("SELECT 1 FROM pragma_table_info('songs') WHERE name = 'request'").length) sql.exec("ALTER TABLE songs ADD COLUMN request TEXT NOT NULL DEFAULT ''");
   }
 
   newThread({ mode, daemon = '', title, model }: { mode: Mode, daemon?: string, title: string, model: string }): number {
@@ -109,12 +110,12 @@ export class Chats {
   }
 
   /** What was typed, and a place for what comes of the command it ran, both or neither; and the song, if it is one. The place's id. */
-  beginRun(thread: number, words: string, name: string, song?: NewSong): number {
+  beginRun(thread: number, words: string, name: string, song?: NewSong, request = ''): number {
     return this.#together(() => {
       this.addMessage(thread, { role: 'asked', text: words, by: '', state: 'whole' });
       const id = this.addMessage(thread, { role: 'ran', text: '', by: '', state: 'whole' });
       this.#sql.run("INSERT INTO runs (message, name, job, state, mime, file, why) VALUES (?, ?, '', 'starting', '', '', '')", id, name);
-      if (song) this.#sql.run("INSERT INTO songs (message, daemon, title, style, lyrics, times, made, bytes) VALUES (?, ?, ?, ?, ?, ?, '', 0)", id, song.daemon, song.title, song.style, song.lyrics, song.times);
+      if (song) this.#sql.run("INSERT INTO songs (message, daemon, title, style, lyrics, times, made, bytes, request) VALUES (?, ?, ?, ?, ?, ?, '', 0, ?)", id, song.daemon, song.title, song.style, song.lyrics, song.times, request);
       return id;
     });
   }

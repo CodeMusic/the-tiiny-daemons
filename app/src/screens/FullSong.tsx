@@ -9,8 +9,9 @@ import { runs } from '../commands/running';
 import { daemonOf, type Daemon } from '../daemons/catalog';
 import { askMinds, allowed } from '../minds/chain';
 import type { Gateway } from '../net/gateway';
+import type { BeginSong } from '../song/asking';
 import { Desk } from '../song/desk';
-import { check, make, plan, songOf, type Makers, type Plan } from '../song/full';
+import { check, make, plan, songOf, type Plan } from '../song/full';
 import { makersAt, MUSIC_STEPS } from '../song/ready';
 import type { Run, Song } from '../store/chats';
 import { keep, minds, voices } from '../store/db';
@@ -38,8 +39,6 @@ const asker: Asker = {
   owner: () => Alert.alert("Your daemon can't sing new songs yet", 'It needs a song maker loaded on your Tiiny, and this phone can only chat. Ask whoever set up the gateway.'),
 };
 
-/** Begins a song in this conversation, asked for in these words. */
-export type BeginSong = (thread: number, words: string) => void;
 type Asked = Parameters<Desk['open']>[0];
 
 /** Settling on a song with this daemon: what begins it, or null if it is thought better of, or can't be made yet. */
@@ -55,28 +54,31 @@ export function useSongs(gateway: Gateway, settings: Settings, daemon: Daemon): 
   }, [desk]);
 
   const settle = async (asked: Asked): Promise<BeginSong | null> => {
-    let makers: Makers = await makersAt(gateway, settings.away);
+    let makers = await makersAt(gateway, settings);
     if (!makers.door && !makers.other) {
-      if (gone.current || !await stepsOf(gateway, keep, MUSIC_STEPS).press(settings, asker)) return null;
-      makers = { door: false, other: true };
+      if (gone.current) return null;
+      const model = await stepsOf(gateway, keep, MUSIC_STEPS).press(settings, asker);
+      if (!model) return null;
+      makers = { door: false, other: true, model };
     }
     if (gone.current) return null;
     desk.how = {
       check: (song) => check(daemon, song, makers),
-      write: async (text, given, signal) => {
+      write: async (text, signal) => {
         const models = await listOf(gateway).fresh().catch(() => []);
         const row = thinkers(models).find((m) => m.id === settings.models.large) ?? suggested('large', models);
-        return plan(daemon, minds.load(daemon, settings.mind), text, given, {
+        return plan(daemon, minds.load(daemon, settings.mind), text, {
           ask: askMinds(gateway, settings.away, phoneMind), cfg: settings.mind, model: row?.id ?? '', thinking: canSwitchThinking(row) ? false : undefined,
-          short: !makers.other, signal,
+          makers, signal,
         });
       },
     };
     const song = await desk.open(asked);
     return song && ((thread, words) => {
       hush();
-      const start = () => make(daemon, song, voices.recipe(daemon), (request) => gateway.startSong(request, { allow: allowed(settings.away) }));
-      runs.begin(thread, words, SONG_COMMAND.name, start, songOf(daemon, song));
+      const { door, model } = makers;
+      const start = (request: string) => make(daemon, song, { recipe: voices.recipe(daemon), door, model, request }, (wanted) => gateway.startSong(wanted, { allow: allowed(settings.away) }));
+      runs.begin(thread, words, SONG_COMMAND.name, start, songOf(daemon, song, door));
     });
   };
   return { desk, settle };

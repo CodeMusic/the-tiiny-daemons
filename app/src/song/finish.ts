@@ -15,7 +15,10 @@ const SONG_S = 3;
 
 /** What to keep instead of what came; null: just that. `read` is it as a WAV that `backed` takes; null: nothing here can read it. */
 export async function finished({ daemon, made, times }: Song, read: (() => Promise<Uint8Array>) | null): Promise<Uint8Array | null> {
-  if (!read) return null;
+  if (!read) {
+    if (made === 'voice') throw new NoSong('unreadable'); // with no melody it is not a song
+    return null;
+  }
   const signal = new AbortController().signal;
   let wav: Uint8Array;
   let heard: number;

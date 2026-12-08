@@ -31,7 +31,8 @@ export type Connector = { name: string, connected: boolean };
 export type ChatMessage = { role: 'system' | 'user' | 'assistant', content: string };
 export type ChatRequest = { messages: ChatMessage[], model?: string, thinking_enabled?: boolean, max_tokens?: number, temperature?: number };
 export type SpeechRequest = { input: string, model?: string, voice?: string, response_format?: string, instructions?: string };
-export type SongRequest = { lyrics: string, title?: string, style?: string, seconds?: number, melody_b64?: string, sing?: object };
+/** `melody_b64` is gone through `melody_times`. `request` is this phone's own name for it: asked for again under it, or `job('asked-' + request)`, is the same job. */
+export type SongRequest = { lyrics: string, title?: string, style?: string, seconds?: number, melody_b64?: string, melody_times?: number, sing?: object, model?: string, request?: string };
 export type Job = {
   id: string, kind: string, state: 'queued' | 'making' | 'done' | 'failed', progress: number | null,
   by: string | null, text: string | null, mime: string | null, error: string | null,
@@ -49,6 +50,7 @@ export type Options = { fetch?: Fetch, timeoutMs?: number, onRevoked?: () => voi
 
 const QUICK_MS = 12_000;
 const TIINY_MS = 40_000; // the gateway itself waits 30 s for the Tiiny
+const SONG_MS = 180_000; // half a megabyte or so, sent on a slow line
 
 /** The gateway refused, or (status 0) could not be reached. Its message is the gateway's, or ours; never a key. */
 export class GatewayError extends Error {
@@ -175,7 +177,7 @@ export class Gateway {
 
   async startSong(request: SongRequest, ask: Ask = {}): Promise<Job> {
     const init = post(request);
-    return need<Job>(object(await this.#json('/jobs/song', { ...init, headers: { ...init.headers, ...asking(ask) } })));
+    return need<Job>(object(await this.#json('/jobs/song', { ...init, headers: { ...init.headers, ...asking(ask) } }, SONG_MS)));
   }
 
   /** The commands this phone may use, in the owner's order. A gateway too old to have any has none. */

@@ -266,4 +266,11 @@ describe('the same, for the model that makes songs', () => {
     expect(stepsOf(home, keep, MUSIC_STEPS)).not.toBe(stepsOf(home, keep));
     expect(stepsOf(home, keep, MUSIC_STEPS)).toBe(stepsOf(home, keep, MUSIC_STEPS));
   });
+  it('is the one chosen in Settings, if the Tiiny has it', async () => {
+    home.set('x/Music', 'downloaded', 100, size(20));
+    const mine = { ...using(), models: { ...using().models, music: 'x/Music' } };
+    await song().press(mine, ask);
+    await wait(1);
+    expect(home.did).toEqual(['load x/Music']);
+  });
 });
