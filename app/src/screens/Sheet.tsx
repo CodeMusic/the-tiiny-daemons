@@ -1,11 +1,12 @@
 import type { ReactNode } from 'react';
 import { Modal, StyleSheet, Text, View } from 'react-native';
 
-import { colour } from '../theme/theme';
+import { themed } from '../theme/use';
 import { Action } from './Bubble';
 
 /** Something that comes up over the screen, until it is done with. */
 export function Sheet({ title, up, onClose, children }: { title: string, up: boolean, onClose: () => void, children: ReactNode }) {
+  const styles = useStyles();
   return (
     <Modal visible={up} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
       <View style={styles.sheet}>
@@ -19,8 +20,8 @@ export function Sheet({ title, up, onClose, children }: { title: string, up: boo
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = themed((colour) => StyleSheet.create({
   sheet: { flex: 1, backgroundColor: colour.page },
   head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: 20, paddingBottom: 8 },
   title: { flexShrink: 1, fontSize: 22, fontWeight: '700', color: colour.text },
-});
+}));

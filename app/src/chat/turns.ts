@@ -26,10 +26,14 @@ export function toSend(messages: { role: Turn['role'], text: string }[]): Turn[]
 
 /** The default instructions and the profile, or "" when there is nothing to say. DRAFT words. */
 export function systemMessage({ instructions, profile }: Pick<Settings, 'instructions' | 'profile'>): string {
+  return [instructions.trim(), personWords(profile)].filter(Boolean).join('\n\n');
+}
+
+/** Who is talking, or "". Never their picture. DRAFT words. */
+export function personWords(profile: Pick<Settings['profile'], 'name' | 'about'>): string {
   const name = profile.name.trim();
   const about = profile.about.trim();
-  const person = [name && `The person you are talking with is called ${name}.`, about && `About them, in their words: ${about}`];
-  return [instructions.trim(), person.filter(Boolean).join('\n')].filter(Boolean).join('\n\n');
+  return [name && `The person you are talking with is called ${name}.`, about && `About them, in their words: ${about}`].filter(Boolean).join('\n');
 }
 
 /** A conversation's title: its first words. */

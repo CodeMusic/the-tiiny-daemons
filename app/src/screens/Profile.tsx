@@ -4,7 +4,7 @@ import { Alert, Image, StyleSheet, Text, View } from 'react-native';
 
 import { choosePicture, deletePicture, pictureUri } from '../store/picture';
 import type { Change, Settings } from '../store/settings';
-import { colour } from '../theme/theme';
+import { themed, useColour } from '../theme/use';
 import { Action } from './Bubble';
 import { Field, Page, Small } from './parts';
 import { Sheet } from './Sheet';
@@ -12,6 +12,7 @@ import { Sheet } from './Sheet';
 type Props = { up: boolean, profile: Settings['profile'], onChange: (change: Change) => void, onClose: () => void };
 
 export function ProfileSheet({ up, profile, onChange, onClose }: Props) {
+  const styles = useStyles();
   const [choosing, setChoosing] = useState(false);
   const set = (part: Partial<Settings['profile']>) => onChange((now) => ({ profile: { ...now.profile, ...part } }));
   const setPicture = (picture: string) => {
@@ -53,6 +54,8 @@ export function ProfileSheet({ up, profile, onChange, onClose }: Props) {
 
 /** The person's picture, or the first letter of their name. */
 export function Picture({ name, person, size }: { name: string, person: string, size: number }) {
+  const styles = useStyles();
+  const colour = useColour();
   const [broken, setBroken] = useState('');
   const round = { width: size, height: size, borderRadius: size / 2 };
   if (name && name !== broken) return <Image accessibilityLabel="Your picture" source={{ uri: pictureUri(name) }} style={round} onError={() => setBroken(name)} />;
@@ -63,7 +66,7 @@ export function Picture({ name, person, size }: { name: string, person: string, 
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = themed((colour) => StyleSheet.create({
   top: { flexDirection: 'row', alignItems: 'center', gap: 20 },
   none: { backgroundColor: colour.fill, alignItems: 'center', justifyContent: 'center' },
-});
+}));

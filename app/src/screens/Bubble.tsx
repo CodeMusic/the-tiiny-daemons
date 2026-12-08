@@ -1,15 +1,21 @@
 // One message: what was said, or an answer, whole or still arriving. All words DRAFT.
 import * as Clipboard from 'expo-clipboard';
-import { memo, useEffect, useState, useSyncExternalStore } from 'react';
+import { memo, use, useEffect, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { blocks, spans, type Block } from '../chat/blocks';
 import { answers } from '../chat/running';
 import { byline } from '../minds/chain';
-import { colour } from '../theme/theme';
+import { themed, useColour } from '../theme/use';
+import { FacesHere } from './faces';
+
+const GAP = 8; // between somebody and what they say
 
 export const Said = memo(function Said({ text }: { text: string }) {
-  return <View style={styles.said}><Text style={styles.saidText} selectable>{text}</Text></View>;
+  const styles = useStyles();
+  const faces = use(FacesHere);
+  const bubble = <View style={styles.said}><Text style={styles.saidText} selectable>{text}</Text></View>;
+  return faces ? <View style={[styles.line, styles.mine]}>{bubble}{faces.mine}</View> : bubble;
 });
 
 type AnswerProps = {
@@ -23,21 +29,33 @@ type AnswerProps = {
 };
 
 export const Answer = memo(function Answer({ text, thinking, by, arriving, why, onRetry }: AnswerProps) {
+  const styles = useStyles();
   const pieces = blocks(text);
   const who = byline(by);
   // A piece is made anew once it is done with: iOS now and then leaves one that grew drawn at an earlier size.
   const key = (i: number) => (arriving && i === pieces.length - 1 ? 'growing' : i);
+  const faces = use(FacesHere);
+  const beside = faces && { marginLeft: faces.size + GAP };
+  const said = (
+    <>
+      {pieces.map((b, i) => <Piece key={key(i)} code={b.code} text={b.text} theirs={!!faces} />)}
+      {arriving && !text && <ActivityIndicator style={styles.wait} accessibilityLabel="Answering" />}
+    </>
+  );
   return (
     <View style={styles.answer}>
-      {!!thinking && <Thinking text={thinking} going={!!arriving && !text} />}
-      {pieces.map((b, i) => <Piece key={key(i)} code={b.code} text={b.text} />)}
-      {arriving && !text && <ActivityIndicator style={styles.wait} accessibilityLabel="Answering" />}
-      {!arriving && why && <Text style={styles.why}>{why}</Text>}
-      {who && <Text style={styles.by}>{who}</Text>}
-      {!arriving && (
-        <View style={styles.actions}>
-          {!!text && <Copy text={text} />}
-          {onRetry && <Action label="Try again" onPress={onRetry} />}
+      {!!thinking && <View style={beside}><Thinking text={thinking} going={!!arriving && !text} /></View>}
+      {faces ? <View style={styles.line}>{faces.theirs}{(arriving || !!text.trim()) && <View style={styles.theirs}>{said}</View>}</View> : said}
+      {(!arriving || who) && (
+        <View style={[styles.after, beside]}>
+          {!arriving && why && <Text style={styles.why}>{why}</Text>}
+          {who && <Text style={styles.by}>{who}</Text>}
+          {!arriving && (
+            <View style={styles.actions}>
+              {!!text && <Copy text={text} />}
+              {onRetry && <Action label="Try again" onPress={onRetry} />}
+            </View>
+          )}
         </View>
       )}
     </View>
@@ -50,16 +68,18 @@ export function Arriving({ thread }: { thread: number }) {
   return live && <Answer text={live.text} thinking={live.thinking} by={live.by} arriving />;
 }
 
-const Piece = memo(function Piece({ code, text }: Block) {
+const Piece = memo(function Piece({ code, text, theirs }: Block & { theirs: boolean }) {
+  const styles = useStyles();
   if (code) return <View style={styles.code}><Text style={styles.codeText} selectable>{text}</Text></View>;
   return (
-    <Text style={styles.words} selectable>
+    <Text style={[styles.words, theirs && styles.theirWords]} selectable>
       {spans(text).map((s, i) => (s.bold ? <Text key={i} style={styles.bold}>{s.text}</Text> : s.text))}
     </Text>
   );
 });
 
 function Thinking({ text, going }: { text: string, going: boolean }) {
+  const styles = useStyles();
   const [open, setOpen] = useState(false);
   return (
     <View style={styles.thinking}>
@@ -82,6 +102,8 @@ export function Copy({ text }: { text: string }) {
 type ActionProps = { label: string, name?: string, open?: boolean, off?: boolean, bad?: boolean, onPress: () => void };
 
 export function Action({ label, name = label, open, off, bad, onPress }: ActionProps) {
+  const styles = useStyles();
+  const colour = useColour();
   return (
     <Pressable
       accessibilityRole="button" accessibilityLabel={name} accessibilityState={{ expanded: open, disabled: !!off }} disabled={off} hitSlop={6}
@@ -92,10 +114,15 @@ export function Action({ label, name = label, open, off, bad, onPress }: ActionP
   );
 }
 
-const styles = StyleSheet.create({
-  said: { alignSelf: 'flex-end', maxWidth: '85%', backgroundColor: colour.tint, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 9 },
-  saidText: { fontSize: 17, lineHeight: 22, color: colour.onTint },
+const useStyles = themed((colour) => StyleSheet.create({
+  said: { alignSelf: 'flex-end', maxWidth: '85%', flexShrink: 1, backgroundColor: colour.mine, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 9 },
+  saidText: { fontSize: 17, lineHeight: 22, color: colour.mineText },
+  line: { flexDirection: 'row', alignItems: 'flex-end', gap: GAP },
+  mine: { justifyContent: 'flex-end' },
+  theirs: { flexShrink: 1, gap: 10, backgroundColor: colour.theirs, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 9 },
+  theirWords: { color: colour.theirsText },
   answer: { gap: 10 },
+  after: { gap: 10 },
   words: { fontSize: 17, lineHeight: 24, color: colour.text },
   bold: { fontWeight: '700' },
   code: { backgroundColor: colour.fill, borderRadius: 10, padding: 12 },
@@ -109,4 +136,4 @@ const styles = StyleSheet.create({
   action: { minHeight: 32, justifyContent: 'center' },
   actionText: { fontSize: 15, color: colour.tint },
   pressed: { opacity: 0.5 },
-});
+}));

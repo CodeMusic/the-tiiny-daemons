@@ -10,7 +10,7 @@ import type { Gateway, HomeCommand, Model } from '../net/gateway';
 import type { Change, Settings } from '../store/settings';
 import { listOf } from '../tiiny/list';
 import { choices, stateOf, suggested, type Job } from '../tiiny/models';
-import { colour } from '../theme/theme';
+import { themed, useColour } from '../theme/use';
 import { confirm, Line, Page, Section, Small, SwitchLine, Title } from './parts';
 import { Picture, ProfileSheet } from './Profile';
 import { Sheet } from './Sheet';
@@ -34,6 +34,8 @@ const JOBS: [Job, string, string][] = [
 type Props = { gateway: Gateway, settings: Settings, home: Home, commands: HomeCommand[] | null, up: boolean, onChange: (change: Change) => void, onPairAgain: () => void };
 
 export function SettingsTab({ gateway, settings, home, commands, up, onChange, onPairAgain }: Props) {
+  const styles = useStyles();
+  const colour = useColour();
   const [sheet, setSheet] = useState<'profile' | Job | null>(null);
   const models = useModelsOnce(gateway, up);
   const { away, profile } = settings;
@@ -163,6 +165,7 @@ function Commands({ home, off, onChange }: { home: HomeCommand[] | null, off: st
 type ChoiceProps = { job: Job, what: string, models: Model[] | null, chosen: string, onChoose: (id: string) => void };
 
 function ModelChoice({ job, what, models, chosen, onChoose }: ChoiceProps) {
+  const styles = useStyles();
   const able = choices(job, models ?? []);
   const usual = suggested(job, models ?? []);
   const rows = [
@@ -193,7 +196,7 @@ function ModelChoice({ job, what, models, chosen, onChoose }: ChoiceProps) {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = themed((colour) => StyleSheet.create({
   instructions: { minHeight: 100, maxHeight: 260, padding: 14, paddingTop: 12, fontSize: 17, lineHeight: 22, color: colour.text },
   person: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 50, paddingHorizontal: 14, paddingVertical: 10 },
   pressed: { opacity: 0.5 },
@@ -204,4 +207,4 @@ const styles = StyleSheet.create({
   list: { padding: 20, paddingTop: 8, gap: 12 },
   card: { backgroundColor: colour.card, borderRadius: 12, overflow: 'hidden' },
   line: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colour.line },
-});
+}));

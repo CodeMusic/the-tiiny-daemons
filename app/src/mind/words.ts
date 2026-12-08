@@ -62,6 +62,12 @@ function offBase(mind: Mind, now: number, cfg: MindConfig): Off[] {
 
 const label = (x: Off): string => `${degree(x.r)} ${MOOD_WORDS[x.axis][x.dev > 0 ? 1 : 0]}`;
 
+/** The mood furthest from its base, in words; "" when all are at it. */
+export function strongestMood(mind: Mind, now: number, cfg: MindConfig): string {
+  const [most] = offBase(mind, now, cfg).sort((a, b) => Math.abs(b.dev) - Math.abs(a.dev));
+  return most ? label(most) : '';
+}
+
 /**
  * How it would say it feels. One mood off its base: that mood ("a little sad"). Several: the one feeling they make
  * together if the spec has one for them ("homesick"), and the rest named; none that fits: each named. All at base: itself.

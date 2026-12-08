@@ -4,7 +4,7 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { nameOf } from '../chat/turns';
 import type { Model, Npu } from '../net/gateway';
 import { answering } from '../tiiny/actions';
-import { colour } from '../theme/theme';
+import { themed } from '../theme/use';
 import { roomFor } from '../voice/download';
 import { Action } from './Bubble';
 import { Button, Section, Words } from './parts';
@@ -23,6 +23,7 @@ type Props = {
 };
 
 export function RoomSheet({ id, npu, models, busy, off, onUnload, onLoad, onClose }: Props) {
+  const styles = useStyles();
   const model: Pick<Model, 'id' | 'npu_usage'> = models.find((m) => m.id === id) ?? { id: id ?? '' };
   const { fits, loaded } = roomFor(npu ?? {}, model, models);
   const name = nameOf(models, model.id);
@@ -54,11 +55,11 @@ export function RoomSheet({ id, npu, models, busy, off, onUnload, onLoad, onClos
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = themed((colour) => StyleSheet.create({
   inside: { padding: 20, paddingTop: 8, gap: 18 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 12 },
   line: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colour.line },
   words: { flex: 1, gap: 2 },
   name: { fontSize: 17, color: colour.text },
   soft: { fontSize: 15, color: colour.soft },
-});
+}));

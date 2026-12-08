@@ -10,13 +10,14 @@ import { shownAs } from '../commands/runs';
 import { runs } from '../commands/running';
 import type { Run } from '../store/chats';
 import { mediaUri } from '../store/media';
-import { colour } from '../theme/theme';
+import { themed } from '../theme/use';
 import { Action, Copy } from './Bubble';
 import { Bar } from './parts';
 
 const BROKEN = "This couldn't be shown.";
 
 export const Ran = memo(function Ran({ text, run }: { text: string, run: Run }) {
+  const styles = useStyles();
   const seen = useSyncExternalStore(runs.subscribe, () => runs.seen(run.message));
   const { name, state, mime, file, why } = run;
   const kind = shownAs(mime);
@@ -48,6 +49,7 @@ export const Ran = memo(function Ran({ text, run }: { text: string, run: Run }) 
 });
 
 function Picture({ uri, name }: { uri: string, name: string }) {
+  const styles = useStyles();
   const [size, setSize] = useState({ width: 240, height: 180 });
   const [broken, setBroken] = useState(false);
   if (broken) return <Text style={styles.note}>{BROKEN}</Text>;
@@ -61,6 +63,7 @@ function Picture({ uri, name }: { uri: string, name: string }) {
 }
 
 function Sound({ uri }: { uri: string }) {
+  const styles = useStyles();
   const player = useAudioPlayer(uri);
   const { playing, currentTime, duration, error } = useAudioPlayerStatus(player);
   const press = async () => {
@@ -82,6 +85,7 @@ function Sound({ uri }: { uri: string }) {
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 
 function Video({ uri }: { uri: string }) {
+  const styles = useStyles();
   const player = useVideoPlayer(uri);
   const [begun, setBegun] = useState(false); // until then, iOS's own controls would be out of sight, and it would look like a picture
   const { status } = useEvent(player, 'statusChange', { status: player.status });
@@ -98,7 +102,7 @@ function Video({ uri }: { uri: string }) {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = themed((colour) => StyleSheet.create({
   ran: { gap: 10, backgroundColor: colour.card, borderRadius: 18, padding: 14 },
   name: { fontSize: 13, fontWeight: '600', color: colour.soft },
   words: { fontSize: 17, lineHeight: 24, color: colour.text },
@@ -111,4 +115,4 @@ const styles = StyleSheet.create({
   video: { width: '100%', aspectRatio: 16 / 9, borderRadius: 10, overflow: 'hidden', backgroundColor: 'black' },
   begin: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
   mark: { width: 64, height: 64, borderRadius: 32, overflow: 'hidden', backgroundColor: 'rgba(0, 0, 0, 0.6)', color: 'white', fontSize: 28, lineHeight: 64, textAlign: 'center' },
-});
+}));

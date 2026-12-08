@@ -210,75 +210,64 @@ def fit_lightness(L: float, C: float, h: float, against, target: float = MARGIN)
 
 
 # ---- a sprite's palette ---------------------------------------------------------------------------------------------
-# Pick the sprite's commonest DISTINCT colours (outline blacks, transparency and a flat background left out), then make
-# a quiet background and card from the first, a bubble for the person from it, the daemon's bubble from the second
-# (or the first again, for a creature of one colour), and move only lightness so every word reads.
-CHROMA_MIN = 0.035     # below this a colour is a grey (OKLCH chroma)
+# Find the sprite's colours (outline blacks, transparency and a flat background left out) and gather those of one hue, a body
+# with its shadow and its belly, into a family. The family that covers most leads, its colourfulness counting for less than
+# its area; then make a quiet background and card from the first, a bubble for the person from it, the daemon's bubble from
+# the second (or the first again, for a creature of one colour), and move only lightness so every word reads.
+CHROMA_MIN = 0.02      # below this a colour is a grey (OKLCH chroma)
+CHROMA_MAX = 0.2       # more than this counts for no more
+ONE_HUE = 25           # degrees: colours this near are one family
 FIRST_SHARE = 0.05     # a colour with this share of the creature leads over a bigger grey
 
 
 def sprite_colours(pixels):
-    """[(weight, (L, C, h), rgb)] families of distinct colours, heaviest first, then how many pixels counted"""
+    """[(weight, pixels, (L, C, h))]: the families of coloured, heaviest first; the same of the greys; and how many pixels counted"""
     counts = {}
     for px in pixels:
         if px[3] >= 128:
             counts[px[:3]] = counts.get(px[:3], 0) + 1
-    cs = []
-    for rgb, n in counts.items():
+    coloured, greys, total = [], [], 0
+    for rgb, n in sorted(counts.items()):
         L, C, h = lch(rgb)
         if L < 0.25 or (L < 0.32 and C < 0.03):   # outline: black and near-black
             continue
-        cs.append((n, rgb, (L, C, h)))
-    cs.sort(key=lambda t: -t[0])
-    clusters = []   # [weight, rep rgb, rep lch], merged when two colours are a shade apart
-    for n, rgb, lc in cs:
-        a = oklab(rgb)
-        for cl in clusters:
-            b = oklab(cl[1])
-            if math.dist(a, b) < 0.06:
-                cl[0] += n
-                break
+        total += n
+        (coloured if C >= CHROMA_MIN else greys).append((n, L, C, h))
+    coloured.sort(key=lambda c: -c[0] * c[2])
+    families = []   # [hue, members]; the hue is that of the one that shows most
+    for c in coloured:
+        near = min(families, key=lambda f: hue_gap(f[0], c[3]), default=None)
+        if near and hue_gap(near[0], c[3]) < ONE_HUE:
+            near[1].append(c)
         else:
-            clusters.append([n, rgb, lc])
-    families = []   # chromatic clusters of one hue are one family (a body and its shadow); neutrals stay apart
-    for w, rgb, lc in clusters:
-        if lc[1] >= CHROMA_MIN:
-            for f in families:
-                if hue_gap(f[2][2], lc[2]) < 22:
-                    f[0] += w
-                    break
-            else:
-                families.append([w, rgb, lc])
-        else:
-            families.append([w, rgb, lc])
-    families.sort(key=lambda f: -f[0])
-    return [(w, lc, rgb) for w, rgb, lc in families], sum(c[0] for c in cs)
+            families.append((c[3], [c]))
+    out = [(sum(n * math.sqrt(min(C, CHROMA_MAX)) for n, _, C, _ in members), sum(m[0] for m in members), _middle(members)) for _, members in families]
+    return sorted(out, key=lambda f: -f[0]), sorted(((n, n, (L, C, h)) for n, L, C, h in greys), key=lambda f: -f[0]), total
+
+
+def _middle(members):
+    """One colour for a family: each member counts by its area and by how colourful it is, so a pale belly does not wash it out"""
+    weight = sum(n * C for n, _, C, _ in members)
+    L = sum(n * C * L for n, L, C, _ in members) / weight
+    C = sum(n * C * C for n, _, C, _ in members) / weight
+    x = sum(n * C * math.cos(math.radians(h)) for n, _, C, h in members)
+    y = sum(n * C * math.sin(math.radians(h)) for n, _, C, h in members)
+    return L, C, math.degrees(math.atan2(y, x)) % 360
 
 
 def pick(pixels):
     """(S1, S2): the two colours a palette is made from, each (L, C, h); S2 is None for a creature of one colour"""
-    fams, total = sprite_colours(pixels)
-    if not fams:
-        return (0.55, 0.0, 0.0), None
-    chromatic = [f for f in fams if f[1][1] >= CHROMA_MIN]
-    neutrals = [f for f in fams if f[1][1] < CHROMA_MIN]
-    s1 = None
-    if chromatic and chromatic[0][0] >= FIRST_SHARE * total:
-        s1 = chromatic[0]
-    elif neutrals:
-        plain = [f for f in neutrals if f[1][0] <= 0.93] or neutrals
-        s1 = plain[0]
+    coloured, greys, total = sprite_colours(pixels)
+    if coloured and (coloured[0][1] >= FIRST_SHARE * total or not greys):
+        s1 = coloured[0]
+    elif greys:
+        s1 = ([g for g in greys if g[2][0] <= 0.93] or greys)[0]
     else:
-        s1 = chromatic[0]
-    s2 = None
-    for f in chromatic:
-        if f is s1 or f[0] < 0.03 * total:
-            continue
-        if s1[1][1] >= CHROMA_MIN and hue_gap(f[1][2], s1[1][2]) < 35:
-            continue
-        s2 = f
-        break
-    return s1[1], (s2[1] if s2 else None)
+        return (0.55, 0.0, 0.0), None
+    for f in coloured:
+        if f is not s1 and f[1] >= 0.03 * total and (s1 not in coloured or hue_gap(f[2][2], s1[2][2]) >= 35):
+            return s1[2], f[2]
+    return s1[2], None
 
 
 def _clamp(x, lo, hi):
@@ -288,9 +277,9 @@ def _clamp(x, lo, hi):
 def palettes(pixels) -> dict:
     """{light, dark}, each {bg, card, text, mine, mineText, theirs, theirsText, accent}, from (r, g, b, a) pixels"""
     (L1, C1, h1), s2 = pick(pixels)
-    C1 = min(C1, 0.2)
+    C1 = min(C1, CHROMA_MAX)
     L2, C2, h2 = s2 if s2 else (L1, C1, h1)
-    C2 = min(C2, 0.2)
+    C2 = min(C2, CHROMA_MAX)
     f1, f2 = _clamp(C1 / 0.02, 0, 1), _clamp(C2 / 0.02, 0, 1)   # a grey stays grey: no tint where there is no hue
 
     def make(light: bool) -> dict:

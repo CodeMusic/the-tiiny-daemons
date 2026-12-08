@@ -6,6 +6,8 @@ export type Settings = {
   url: string;
   kind: PhoneKind | null;
   daemons: boolean;
+  /** The number of the daemon being talked with; 0 is none yet. */
+  daemon: number;
   models: { large: string, quick: string, voice: string, music: string };
   instructions: string;
   profile: { name: string, picture: string, about: string };
@@ -27,6 +29,7 @@ export const defaultSettings = (): Settings => ({
   url: '',
   kind: null,
   daemons: false,
+  daemon: 0,
   models: { large: '', quick: '', voice: '', music: '' },
   instructions: '',
   profile: { name: '', picture: '', about: '' },

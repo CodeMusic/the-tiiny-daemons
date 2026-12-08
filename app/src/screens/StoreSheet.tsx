@@ -5,7 +5,7 @@ import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, T
 import type { Gateway, Model } from '../net/gateway';
 import { whyNot } from '../tiiny/actions';
 import { aboutModel, comingWords, inStore, KINDS, slim, stateIn, type Kind, type Offer } from '../tiiny/models';
-import { colour } from '../theme/theme';
+import { themed, useColour } from '../theme/use';
 import type { Progress } from '../voice/download';
 import { Action } from './Bubble';
 import { Notice, Small } from './parts';
@@ -30,6 +30,8 @@ export function StoreSheet({ up, onClose, ...store }: Props & { up: boolean, onC
 }
 
 function Store({ gateway, models, ids, progress, busy, owner, off, onDownload, onCancel }: Props) {
+  const styles = useStyles();
+  const colour = useColour();
   const [offers, setOffers] = useState<Offer[] | null>(null);
   const [wrong, setWrong] = useState<string | null>(null);
   const [words, setWords] = useState('');
@@ -102,6 +104,7 @@ function Store({ gateway, models, ids, progress, busy, owner, off, onDownload, o
 type RowProps = { offer: Offer, note: string, can: 'download' | 'cancel' | null, off: boolean, onDownload: (o: Offer) => void, onCancel: (o: Offer) => void };
 
 const Row = memo(function Row({ offer, note, can, off, onDownload, onCancel }: RowProps) {
+  const styles = useStyles();
   return (
     <View style={styles.row}>
       <View style={styles.words}>
@@ -115,7 +118,7 @@ const Row = memo(function Row({ offer, note, can, off, onDownload, onCancel }: R
   );
 });
 
-const styles = StyleSheet.create({
+const useStyles = themed((colour) => StyleSheet.create({
   search: { marginHorizontal: 20, backgroundColor: colour.card, color: colour.text, fontSize: 17, minHeight: 44, paddingHorizontal: 14, borderRadius: 12 },
   kinds: { flexGrow: 0, flexShrink: 0 },
   kindsIn: { paddingHorizontal: 20, paddingVertical: 10, gap: 8 },
@@ -130,4 +133,4 @@ const styles = StyleSheet.create({
   name: { fontSize: 17, color: colour.text },
   soft: { fontSize: 15, color: colour.soft },
   note: { fontSize: 15, color: colour.good },
-});
+}));

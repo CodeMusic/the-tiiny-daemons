@@ -201,10 +201,14 @@ describe('only words a person typed', () => {
     expect(holding(/\bas (unknown as )?Typed\b|<Typed>/)).toEqual(['screens/Composer.tsx']);
   });
 
-  it('are sent on only from the box, by the one screen that holds it', () => {
-    expect(holding(/\bsendTyped\b/)).toEqual(['commands/run.ts', 'screens/Chat.tsx']);
-    expect(holding(/\brunCommand\(/)).toEqual(['commands/run.ts', 'screens/Chat.tsx']);
+  it('are sent on only from the box, by the one hook both chats use', () => {
+    expect(holding(/\bsendTyped\b/)).toEqual(['commands/run.ts', 'screens/useTalk.ts']);
+    expect(holding(/\brunCommand\(/)).toEqual(['commands/run.ts', 'screens/useTalk.ts']);
     expect(holding(/\.startCommand\(/)).toEqual(['commands/run.ts']); // the gateway's, asked by run.ts alone
+  });
+
+  it('come from a box in those two chats, and nowhere else', () => {
+    expect(holding(/<Composer\b/)).toEqual(['screens/Chat.tsx', 'screens/DaemonChat.tsx']);
   });
 
   it('are out of reach of whatever deals with answers', () => {

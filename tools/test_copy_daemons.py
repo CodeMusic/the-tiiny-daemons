@@ -142,6 +142,25 @@ class ThePalette(unittest.TestCase):
             self.assertLess(cd.hue_gap(hue_accent, cd.lch("#c82828")[2]), 12)
             self.assertLess(cd.hue_gap(hue_theirs, cd.lch("#2850c8")[2]), 25)
 
+    def test_a_big_pale_body_leads_over_small_bright_horns(self):
+        px = self.sprite(((16, 16, 16), 400), ((82, 107, 115), 390), ((198, 231, 239), 280), ((165, 206, 222), 250), ((231, 247, 247), 230),
+                         ((173, 107, 49), 140), ((231, 206, 123), 80), ((99, 57, 33), 55))
+        pal = cd.palettes(px)
+        for scheme in ("light", "dark"):
+            for k in ("accent", "mine"):
+                self.assertLess(cd.hue_gap(cd.lch(pal[scheme][k])[2], cd.lch("#a5cede")[2]), 25, (scheme, k))
+            self.assertLess(cd.hue_gap(cd.lch(pal[scheme]["theirs"])[2], cd.lch("#ad6b31")[2]), 25, scheme)
+
+    def test_a_body_with_a_pale_belly_is_as_bright_as_its_body(self):
+        px = self.sprite(((247, 231, 198), 460), ((222, 156, 41), 320), ((239, 198, 123), 270), ((16, 16, 16), 380))
+        pal = cd.palettes(px)
+        for scheme in ("light", "dark"):
+            self.assertGreater(cd.lch(pal[scheme]["mine"])[1], 0.085, scheme)
+
+    def test_a_grey_body_still_takes_the_colour_of_what_is_bright_on_it(self):
+        px = self.sprite(((200, 200, 200), 1000), ((120, 120, 120), 400), ((210, 40, 40), 150))
+        self.assertLess(cd.hue_gap(cd.lch(cd.palettes(px)["light"]["accent"])[2], cd.lch("#d22828")[2]), 12)
+
     def test_outline_blacks_and_transparency_do_not_count(self):
         px = self.sprite(((10, 10, 10), 3000), ((60, 160, 70), 400))
         px += [(255, 255, 255, 0)] * 2000

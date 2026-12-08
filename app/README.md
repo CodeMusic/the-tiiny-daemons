@@ -42,6 +42,9 @@ xcrun simctl launch SIMULATOR-ID com.codemusic.tiinydaemons
 ## Worth knowing
 
 - `plugins/withScenes.js` is what lets the app start when built with the iOS 27 SDK.
+- `modules/pixels` draws a daemon's sprite sharp at any size (React Native's own picture smooths it). Like `phone-mind` it is native:
+  after a change to it, build again.
+- A colour comes from `src/theme/`: `themed()` for a screen's styles, `useColour()` for one on its own. They change with the daemon.
 - `modules/phone-mind` is the iPhone's own AI (Apple's on-device model), which answers when home can't: iOS 26 or later with Apple
   Intelligence. A simulator has it if the Mac does, a few minutes after its first start; until then home's own error is shown.
 - This phone's key to the gateway is in the keychain only (`src/store/key.ts`). Everything else is in SQLite on the phone.

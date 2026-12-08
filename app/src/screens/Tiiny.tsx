@@ -7,7 +7,7 @@ import type { Agent, Connector, Gateway, Model, Npu } from '../net/gateway';
 import { answering, loadModel, removeModel, unloadModel, whyNot } from '../tiiny/actions';
 import { listOf } from '../tiiny/list';
 import { aboutModel, comingWords, kindOf, sizeOf, sizeWords, stateOf, type Offer, type State } from '../tiiny/models';
-import { colour } from '../theme/theme';
+import { themed } from '../theme/use';
 import { cancelDownload, roomFor, startDownload, type Progress } from '../voice/download';
 import { Action } from './Bubble';
 import { Bar, Button, confirm, Line, Notice, Page, Section, Small, Title } from './parts';
@@ -135,6 +135,7 @@ function useNpu(gateway: Gateway, up: boolean, at: number) {
 }
 
 function Fullness({ npu }: { npu: Npu }) {
+  const styles = useStyles();
   const { mem_used_mb: used, mem_total_mb: total } = npu.devices?.[0] ?? {};
   if (used === undefined || !total) return null;
   const gb = (mb: number) => (mb / 1024).toFixed(1);
@@ -159,6 +160,7 @@ type RowProps = {
 };
 
 function ModelRow({ model, name, first, doing, progress, owner, off, onLoad, onUnload, onDelete, onCancel, onAgain }: RowProps) {
+  const styles = useStyles();
   const state = stateOf(model);
   const says: Record<State, string> = {
     absent: '', coming: comingWords(progress), here: 'Not loaded', loading: 'Loading…', loaded: 'Loaded', leaving: 'Unloading…', failed: 'Its download failed',
@@ -213,7 +215,7 @@ function Others({ gateway, up }: { gateway: Gateway, up: boolean }) {
 const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 const clock = (at: number): string => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
-const styles = StyleSheet.create({
+const useStyles = themed((colour) => StyleSheet.create({
   full: { padding: 14, gap: 10 },
   ends: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', gap: 12 },
   model: { paddingHorizontal: 14, paddingVertical: 12, gap: 4 },
@@ -223,4 +225,4 @@ const styles = StyleSheet.create({
   state: { fontSize: 15, color: colour.soft },
   good: { color: colour.good },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 24 },
-});
+}));

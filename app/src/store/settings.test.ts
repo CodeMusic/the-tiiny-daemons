@@ -11,7 +11,7 @@ beforeEach(() => {
 describe('settings', () => {
   it('start as the design says', () => {
     expect(loadSettings(keep)).toEqual({
-      url: '', kind: null, daemons: false,
+      url: '', kind: null, daemons: false, daemon: 0,
       models: { large: '', quick: '', voice: '', music: '' },
       instructions: '', profile: { name: '', picture: '', about: '' },
       away: { home: true, world: false, phone: true },
@@ -25,6 +25,7 @@ describe('settings', () => {
     s.url = 'https://a.example';
     s.kind = 'chat';
     s.daemons = true;
+    s.daemon = 343;
     s.away.world = true;
     s.commandsOff = ['m1', 'phone:song'];
     saveSettings(keep, s);
@@ -40,7 +41,7 @@ describe('settings', () => {
   });
 
   it('damaged, they start again rather than stop the app', () => {
-    for (const bad of ['{', 'null', '[]', '7', '{"away":null,"url":5,"kind":"king","mind":{"strength":"x"},"commandsOff":{"0":"a"}}', '{"commandsOff":[5,null]}']) {
+    for (const bad of ['{', 'null', '[]', '7', '{"away":null,"url":5,"kind":"king","daemon":"x","mind":{"strength":"x"},"commandsOff":{"0":"a"}}', '{"commandsOff":[5,null]}']) {
       kept.set('settings', bad);
       expect(loadSettings(keep), bad).toEqual(defaultSettings());
     }

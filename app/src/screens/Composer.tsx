@@ -4,16 +4,20 @@ import { useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 
 import { left, type Typed } from '../commands/run';
-import { colour } from '../theme/theme';
+import { themed, useColour } from '../theme/use';
 
 type Props = {
   answering: boolean;
+  /** What the empty box says. */
+  hint?: string;
   /** Send was pressed. Whether the words went: until then, they stay in the box. */
   onSend: (words: Typed) => Promise<boolean>;
   onStop: () => void;
 };
 
-export function Composer({ answering, onSend, onStop }: Props) {
+export function Composer({ answering, hint = 'Message', onSend, onStop }: Props) {
+  const styles = useStyles();
+  const colour = useColour();
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const { fontScale } = useWindowDimensions();
@@ -30,8 +34,8 @@ export function Composer({ answering, onSend, onStop }: Props) {
     <View style={styles.foot}>
       <TextInput
         style={[styles.input, !draft && { height: Math.ceil(22 * fontScale) + 18 }]} // emptied, iOS leaves it as tall as it was
-        accessibilityLabel="Message" placeholder="Message" placeholderTextColor={colour.faint}
-        value={draft} onChangeText={setDraft} multiline
+        accessibilityLabel="Message" placeholder={hint} placeholderTextColor={colour.faint}
+        value={draft} onChangeText={setDraft} multiline selectionColor={colour.tint}
       />
       {answering
         ? <Round label="Stop" mark={'■'} onPress={onStop} />
@@ -41,6 +45,7 @@ export function Composer({ answering, onSend, onStop }: Props) {
 }
 
 function Round({ label, mark, off, onPress }: { label: string, mark: string, off?: boolean, onPress: () => void }) {
+  const styles = useStyles();
   return (
     <Pressable
       accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !!off }} disabled={off} onPress={onPress} hitSlop={6}
@@ -51,7 +56,7 @@ function Round({ label, mark, off, onPress }: { label: string, mark: string, off
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = themed((colour) => StyleSheet.create({
   foot: {
     flexDirection: 'row', alignItems: 'flex-end', gap: 10, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: colour.page,
     borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colour.line,
@@ -60,4 +65,4 @@ const styles = StyleSheet.create({
   round: { width: 36, height: 36, borderRadius: 18, marginBottom: 2, alignItems: 'center', justifyContent: 'center', backgroundColor: colour.tint },
   faded: { opacity: 0.4 },
   mark: { fontSize: 18, fontWeight: '700', color: colour.onTint },
-});
+}));

@@ -1,0 +1,98 @@
+// The DAEMON tab, with one chosen: meeting it, and then the one conversation there is with it. All words DRAFT.
+import { useMemo, useRef, useState } from 'react';
+import { KeyboardAvoidingView, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import type { Daemon } from '../daemons/catalog';
+import { systemFor } from '../daemons/prompt';
+import { beginTalk, gateOf, talkWith } from '../daemons/talk';
+import { newMind } from '../mind/mood';
+import { chats } from '../store/db';
+import { themed } from '../theme/use';
+import { ModelButton, ModelMissing, ModelSheet } from './ChatSheets';
+import { Composer } from './Composer';
+import { FacesHere, type Faces } from './faces';
+import { Meet } from './Meet';
+import { Messages } from './Messages';
+import { Picture } from './Profile';
+import { useShrink } from './Shrink';
+import { crisp, Sprite } from './Sprite';
+import { useRounds, useTalk, type ChatProps } from './useTalk';
+
+const FACE = crisp(44);
+
+/** Draw another daemon's with another `key`: what is typed to one is never sent to another. */
+export function DaemonChat({ daemon, onLeave, ...props }: ChatProps & { daemon: Daemon, onLeave: () => void }) {
+  const styles = useStyles();
+  const { settings: { profile } } = props;
+  const [choosing, setChoosing] = useState(false); // a model
+  const [said, setSaid] = useState(0);
+  const rounds = useRounds();
+  const thread = useMemo(() => talkWith(chats, daemon)?.id ?? null, [daemon, rounds, said]);
+  const { top } = useSafeAreaInsets();
+
+  const all = useRef<View>(null);
+  const big = useRef<View>(null);
+  const shrink = useShrink(daemon, all, big);
+
+  const { answering, send, stop, retry, model } = useTalk({
+    ...props, thread, daemon: daemon.name, gate: gateOf(daemon),
+    system: () => {
+      const now = Date.now();
+      const mind = newMind(daemon.base, now);
+      return { system: systemFor(daemon, mind, props.settings, { short: false, now }), shortSystem: systemFor(daemon, mind, props.settings, { short: true, now }) };
+    },
+    begin: (_, newModel) => beginTalk(chats, daemon, newModel),
+    onSaid: () => {
+      if (thread === null) shrink.begin();
+      setSaid((n) => n + 1);
+    },
+  });
+
+  const { place } = shrink;
+  const faces = useMemo((): Faces => ({
+    mine: <Picture name={profile.picture} person={profile.name} size={FACE} />,
+    theirs: place(<Sprite daemon={daemon} size={FACE} accessible accessibilityRole="image" accessibilityLabel={daemon.name} />),
+    size: FACE,
+  }), [daemon, profile.picture, profile.name, place]);
+
+  const pickModel = () => {
+    model.look();
+    setChoosing(true);
+  };
+
+  return (
+    <View ref={all} collapsable={false} style={styles.all}>
+      <KeyboardAvoidingView behavior="padding" style={styles.all}>
+        <View style={[styles.head, { paddingTop: top + 4 }]}>
+          <Pressable style={({ pressed }) => [styles.back, pressed && styles.pressed]} accessibilityRole="button" accessibilityLabel={`${daemon.name}. Choose another daemon`} hitSlop={6} onPress={onLeave}>
+            <Text style={styles.arrow}>{'‹'}</Text>
+            <Text style={styles.name} maxFontSizeMultiplier={1.4}>{daemon.name}</Text>
+          </Pressable>
+          <ModelButton end {...model} onPress={pickModel} />
+        </View>
+        <ModelMissing chosen={model.chosen} onPress={pickModel} />
+
+        {thread === null
+          ? <Meet daemon={daemon} picture={big} />
+          : <FacesHere value={faces}><Messages thread={thread} rounds={rounds} onRetry={retry} /></FacesHere>}
+
+        <Composer answering={answering} hint={thread === null ? `Say hello to ${daemon.name}` : 'Message'} onSend={send} onStop={stop} />
+        <ModelSheet up={choosing} {...model} onClose={() => setChoosing(false)} />
+      </KeyboardAvoidingView>
+      {shrink.going}
+    </View>
+  );
+}
+
+const useStyles = themed((colour) => StyleSheet.create({
+  all: { flex: 1 },
+  head: {
+    flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingBottom: 6, backgroundColor: colour.card,
+    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colour.line,
+  },
+  back: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44 },
+  pressed: { opacity: 0.5 },
+  arrow: { fontSize: 30, lineHeight: 34, color: colour.tint },
+  name: { fontFamily: 'Menlo-Bold', fontSize: 18, letterSpacing: 0.5, color: colour.tint },
+}));

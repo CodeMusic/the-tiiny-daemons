@@ -1,5 +1,5 @@
 // Which screen is showing: Connect until this phone is paired, "Do you play DAEMONS?" once, then the tabs.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Alert, StatusBar, View } from 'react-native';
 import { initialWindowMetrics, SafeAreaProvider } from 'react-native-safe-area-context';
 
@@ -10,7 +10,7 @@ import { Tabs } from './src/screens/Tabs';
 import { keep } from './src/store/db';
 import { forgetKey, loadKey, saveKey } from './src/store/key';
 import { loadSettings, saveSettings, type Change } from './src/store/settings';
-import { colour } from './src/theme/theme';
+import { Themed, useColour } from './src/theme/use';
 
 const ASKED = 'asked-daemons';
 const REVOKED = 'Your gateway no longer knows this phone. Make a new code on your home computer, and pair it again.'; // DRAFT
@@ -103,10 +103,14 @@ export default function App() {
   }
   return (
     <SafeAreaProvider initialMetrics={initialWindowMetrics}>
-      <View style={{ flex: 1, backgroundColor: colour.page }}>
+      <Themed settings={settings}>
         <StatusBar barStyle="default" />
-        {screen}
-      </View>
+        <Under>{screen}</Under>
+      </Themed>
     </SafeAreaProvider>
   );
+}
+
+function Under({ children }: { children: ReactNode }) {
+  return <View style={{ flex: 1, backgroundColor: useColour().page }}>{children}</View>;
 }
