@@ -350,8 +350,57 @@ class TheCheck(unittest.TestCase):
         self.assertIn("sprites.ts", said)
         self.run_tool("--write")
         p = self.repo / "app/data/daemons.json"
-        p.write_text(p.read_text(encoding="utf-8").replace("ALPHA", "ALPHA2"), encoding="utf-8")
+        p.write_text(p.read_text(encoding="utf-8").replace("Line one.", "Line 1."), encoding="utf-8")
         self.assertEqual(self.run_tool("--check")[0], 1)
+
+    def edit_species(self, work):
+        p = self.src / "server/data/species.json"
+        species = json.loads(p.read_text(encoding="utf-8"))
+        work(species)
+        p.write_text(json.dumps(species), encoding="utf-8")
+
+    def test_it_refuses_to_give_a_number_to_another_daemon(self):
+        self.run_tool("--write")
+        before = (self.repo / "app/data/daemons.json").read_bytes()
+
+        def swap(species):
+            species["1"], species["3"] = species["3"], species["1"]
+        self.edit_species(swap)
+        for mode in ("--write", "--check"):
+            code, said = self.run_tool(mode)
+            self.assertEqual(code, 3, said)
+            for words in ("1", "ALPHA", "3", "DELTA", "--renamed"):
+                self.assertIn(words, said)
+        self.assertEqual(self.run_tool("--write", "--renamed", "1")[0], 3, "each has to be said")
+        self.assertEqual((self.repo / "app/data/daemons.json").read_bytes(), before)
+
+    def test_a_renamed_daemon_passes_once_its_number_is_given(self):
+        self.run_tool("--write")
+        self.edit_species(lambda species: species["3"].update(name="EPSILON"))
+        (self.src / "server/data/art/delta.png").rename(self.src / "server/data/art/epsilon.png")
+        self.assertEqual(self.run_tool("--write")[0], 3)
+        code, said = self.run_tool("--write", "--renamed", "3")
+        self.assertEqual(code, 0, said)
+        self.assertEqual(self.run_tool("--check")[0], 0)
+
+    def test_it_refuses_to_lose_a_number(self):
+        self.run_tool("--write")
+        self.edit_species(lambda species: species["3"].pop("said"))
+        code, said = self.run_tool("--write", expect=2)
+        self.assertEqual(code, 3, said)
+        self.assertIn("DELTA", said)
+
+    def test_rows_that_cannot_be_read_are_not_taken_for_none(self):
+        self.run_tool("--write")
+        (self.repo / "app/data/daemons.json").write_text("[", encoding="utf-8")
+        self.assertEqual(self.run_tool("--write")[0], 3)
+
+    def test_a_new_number_is_no_trouble(self):
+        self.run_tool("--write")
+        self.edit_species(lambda species: species["5"].update(said="I am new."))
+        (self.src / "server/data/art/nowords.png").write_bytes((self.src / "server/data/art/delta.png").read_bytes())
+        code, said = self.run_tool("--write", expect=4)
+        self.assertEqual(code, 0, said)
 
     def test_a_changed_source_makes_the_copies_stale(self):
         self.run_tool("--write")

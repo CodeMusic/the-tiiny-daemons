@@ -10,7 +10,8 @@ Run on the author's machine, where the companion is checked out: --source PATH, 
 Exit codes:  0 the copies are current (or were just written)
              1 stale: something differs from the source (--check names it)
              2 the source checkout is not here: nothing was checked, so it is neither a pass nor a failure
-             3 refused: the source is not what the tool expects (not 399 daemons, a missing sprite or song), or a
+             3 refused: the source is not what the tool expects (not 399 daemons, a missing sprite or song), a number
+               would come to mean another daemon (people's conversations are kept by it; see --renamed), or a
                secrets pattern matched what would be written (file and row are named, never the text)
 
 Imports beyond the standard library: Pillow (to read the 64x64 sprites). Python 3.9+. No network.
@@ -423,6 +424,23 @@ def build(source: Path, expect: int = EXPECT) -> dict:
     return out
 
 
+def check_numbers(repo: Path, want: dict, renamed) -> None:
+    """People's conversations, moods and voices are kept by a daemon's number: it must go on meaning that daemon."""
+    at = repo / "app/data/daemons.json"
+    if not at.is_file():
+        return
+    try:
+        before = {r["id"]: r["name"] for r in json.loads(at.read_text(encoding="utf-8"))}
+    except (OSError, ValueError, KeyError, TypeError):
+        raise Refusal("app/data/daemons.json can't be read, so whether a number now means another daemon can't be told. Put it back from git.")
+    after = {r["id"]: r["name"] for r in json.loads(want["app/data/daemons.json"])}
+    wrong = [(i, name, after.get(i)) for i, name in sorted(before.items()) if after.get(i) != name and i not in renamed]
+    if wrong:
+        raise Refusal("these numbers would mean another daemon, and people's conversations are kept by number:\n"
+                      + "".join("  %d is %s, and would be %s\n" % (i, was, now or "nobody") for i, was, now in wrong)
+                      + "If it is the same daemon by a new name (or is meant to go), say so for each: --renamed %d" % wrong[0][0])
+
+
 # ---- the secrets scan -----------------------------------------------------------------------------------------------
 def find_patterns(path=None):
     """[(label, regex)] from the private patterns file, or None where it is not (a fresh clone, CI, a stranger's machine)"""
@@ -485,6 +503,7 @@ def main(argv=None) -> int:
     ap.add_argument("--repo", default=str(REPO), help="this repository (default: where this tool is)")
     ap.add_argument("--expect", type=int, default=EXPECT, help="how many daemons the source must hold (399)")
     ap.add_argument("--patterns", help="the secrets patterns file (default: the author's private one, if present)")
+    ap.add_argument("--renamed", type=int, action="append", default=[], metavar="NUMBER", help="this number's new name is meant: it is the same daemon (may be given again)")
     a = ap.parse_args(argv)
     repo = Path(a.repo)
     source = Path(a.source or os.environ.get("DAEMONS_COMPANION") or Path.home() / "Projects/daemons-companion")
@@ -494,6 +513,7 @@ def main(argv=None) -> int:
         return 2
     try:
         want = build(source, a.expect)
+        check_numbers(repo, want, a.renamed)
         patterns = find_patterns(a.patterns)
         if patterns is None:
             print("copy_daemons: no secrets patterns file on this machine, so the secrets scan was skipped (it proves nothing here).")
