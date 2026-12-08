@@ -98,8 +98,8 @@ export function SettingsTab({ gateway, settings, home, commands, up, onChange, o
 
       <Commands home={commands} off={settings.commandsOff} onChange={onChange} />
 
-      <Section title="Experiments" note="Skills that run on your home computer, such as ones that make music videos, songs your daemon sings, and videos made by your Tiiny. They are new, can take up to an hour, and may not always work. Make a command for one on your home computer's own page: it is listed above while this is on.">
-        <SwitchLine first name="Experiments" note="Off until you turn it on." on={settings.experiments} onChange={(experiments) => onChange({ experiments })} />
+      <Section title="Experiments" note="Songs your daemon sings, videos your Tiiny makes, and skills that run on your home computer. They are new, can take up to an hour, and may not always work. Commands for them are made on your home computer's own page, and are listed above while this is on.">
+        <SwitchLine first name="Experiments" note="On this iPhone only." on={settings.experiments} onChange={(experiments) => onChange({ experiments })} />
       </Section>
 
       <Section title="DAEMONS mode" note="Conversations in both modes are kept, whichever is on.">
