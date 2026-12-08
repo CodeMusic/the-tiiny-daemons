@@ -12,6 +12,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 from ..jobs import JobError, Result
@@ -24,6 +25,8 @@ MAX_OUTPUT = 1024 * 1024
 MAX_FILE = 128 * 1024 * 1024
 GRACE_S = 2.0  # between asking a script to stop and making it
 _running = set()
+_starting = threading.Lock()  # held while one is started and noted in _running, so none is missed at the end
+_stopping = threading.Event()
 
 
 class RunScript(Action):
@@ -67,13 +70,17 @@ class RunScript(Action):
         name = fields.get("script")
         if name not in self.scripts():  # asked again at the moment of running, whatever commands.json says
             raise JobError("that script isn't in the scripts folder")
+        try:
+            limit_s = self.limit_s(fields)  # before anything is started
+        except ValueError:
+            raise JobError("that command's minutes are not a number I can use") from None
         fsutil.ensure_dir(report.folder)
         told = json.dumps({"text": message, "rest": rest, "daemon": daemon}) + "\n"
         # Plain files, not pipes: a script may leave a program open behind it, which would hold a pipe open too.
         with tempfile.TemporaryFile() as into, tempfile.TemporaryFile() as out:
             into.write(told.encode("ascii"))
             into.seek(0)
-            code = _finish(_start(os.path.join(self.folder, name), report.folder, into, out), self.limit_s(fields), out)
+            code = _run(os.path.join(self.folder, name), report.folder, into, out, limit_s)
             out.seek(0)
             said = out.read(MAX_OUTPUT).decode("utf-8", "replace").strip()
         if code != 0:
@@ -110,9 +117,14 @@ def _start(path: str, folder: str, into, out) -> subprocess.Popen:
         raise JobError("the script could not be started") from None
 
 
-def _finish(proc: subprocess.Popen, limit_s: float, out) -> int:
+def _run(path: str, folder: str, into, out, limit_s: float) -> int:
+    """Run it to its end, or to ours: from the moment it starts it is in _running, and it is never left."""
     end = time.monotonic() + limit_s
-    _running.add(proc)
+    with _starting:
+        if _stopping.is_set():
+            raise JobError("the gateway is stopping")
+        proc = _start(path, folder, into, out)
+        _running.add(proc)
     try:
         while True:
             try:
@@ -149,8 +161,11 @@ def _end(proc: subprocess.Popen) -> None:
 
 
 @atexit.register
-def _end_all() -> None:  # the gateway is stopping: no script is left with nobody to end it
-    for proc in list(_running):
+def _end_all() -> None:  # the gateway is stopping: no script is left with nobody to end it, and none waiting begins
+    with _starting:
+        _stopping.set()
+        left = list(_running)
+    for proc in left:
         _end(proc)
 
 

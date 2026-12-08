@@ -138,6 +138,26 @@ class Scripts(CommandsHome):
                 return False
         self.assertTrue(wait_until(lambda: not any(alive(p) for p in both)), both)
 
+    def test_minutes_that_make_no_sense_start_nothing(self):
+        from tiinygate.commands import Command, Rule
+        ran = os.path.join(self.tmp.name, "ran")
+        self.script("mark.py", "open(%r, 'w')" % ran)
+        for minutes in ("soon", "0", "nan", "61"):  # put in commands.json by hand: the page refuses them
+            self.store.save(Command(id="bad", name="n", rules=[Rule("is", "go")], action="script",
+                                    fields={"script": "mark.py", "minutes": minutes}))
+            job = self.run_command({"id": "bad"}, "go")
+            self.assertEqual(job["state"], "failed")
+            self.assertIn("minutes", job["error"])
+            self.store.remove("bad")
+        self.assertFalse(wait_until(lambda: os.path.exists(ran), 1))
+
+    def test_nothing_starts_once_the_gateway_is_stopping(self):
+        ran = os.path.join(self.tmp.name, "ran")
+        self.script("mark.py", "open(%r, 'w')" % ran)
+        module_of(self.registry.actions["script"])._end_all()
+        self.assertEqual(self.run_command(self.add(fields={"script": "mark.py"}), "go")["state"], "failed")
+        self.assertFalse(os.path.exists(ran))
+
     def test_five_minutes_unless_set(self):
         s = self.registry.actions["script"]
         self.assertEqual((s.limit_s({}), s.limit_s({"minutes": ""}), s.limit_s({"minutes": "2"})), (300, 300, 120))

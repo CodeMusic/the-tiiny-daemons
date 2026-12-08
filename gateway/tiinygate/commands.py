@@ -204,7 +204,10 @@ class Commands:
             text = fsutil.read_text(self.path)
             if text is None:
                 return []
-            found = [parse(d) for d in json.loads(text)["commands"]]
+            kept = json.loads(text)["commands"]
+            if not isinstance(kept, list):
+                raise ValueError
+            found = [parse(d) for d in kept]
         except (OSError, ValueError, KeyError, TypeError, RecursionError):
             raise Unreadable(self.path) from None
         if len({c.id for c in found}) != len(found):

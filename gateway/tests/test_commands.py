@@ -104,7 +104,7 @@ class Keeping(CommandsHome):
             self.assertRaises(KeyError, change)
 
     def test_an_unreadable_file_is_never_overwritten(self):
-        for text in ("{ nope", "", "[]", '{"commands": 5}', '{"commands": [{"id": "a"}]}', '{"commands": [{"id": ["a"]}]}', "[" * 100000):
+        for text in ("{ nope", "", "[]", '{"commands": 5}', '{"commands": {}}', '{"commands": ""}', '{"commands": null}', '{"commands": [{"id": "a"}]}', '{"commands": [{"id": ["a"]}]}', "[" * 100000):
             with open(self.path, "w") as f:
                 f.write(text)
             self.assertRaises(commands.Unreadable, self.store.list)
@@ -217,6 +217,49 @@ class FromAPhone(CommandsHome):
         self.assertTrue(wait_until(lambda: self.phone("GET", "/jobs/" + job["id"])[1]["state"] == "failed"))
         self.assertIn("changed", self.phone("GET", "/jobs/" + job["id"])[1]["error"])
         self.assertFalse(os.path.exists(self.ran))
+
+    def waiting(self, then, who="owner", key=None):
+        """Ask for mark.py while another command runs, do something, let it go on; the job as it ended (None: not ours now)."""
+        from tiinygate.jobs import Result
+        held, go = threading.Event(), threading.Event()
+        self.addCleanup(go.set)
+        self.jobs.start("command", lambda r: (held.set(), go.wait(10), Result())[2], "f" * 64)
+        self.assertTrue(held.wait(5))
+        c = self.add(fields={"script": "mark.py"}, who=who)
+        phone = self.phones.check(key or self.owner)
+        status, job = self.phone("POST", "/commands/%s/run" % c["id"], {"text": "go"}, key)
+        self.assertEqual((status, job["state"]), (202, "queued"))
+        then()
+        go.set()
+        self.assertTrue(wait_until(lambda: self.jobs.get(job["id"], phone.key_hash)["state"] in ("done", "failed")))
+        return self.jobs.get(job["id"], phone.key_hash)
+
+    def change_phones(self, change):
+        with open(self.phones.path) as f:
+            data = json.load(f)
+        change(data)
+        with open(self.phones.path, "w") as f:
+            json.dump(data, f)
+
+    def test_a_phone_revoked_while_it_waits_runs_nothing(self):
+        for who, name, key in (("owner", "Owner phone", self.owner), ("everyone", "Chat phone", self.chat)):
+            self.assertEqual(self.waiting(lambda: self.phones.revoke(name), who, key)["state"], "failed")
+        self.assertFalse(os.path.exists(self.ran))
+
+    def test_a_phone_no_longer_an_owners_runs_no_owners_command(self):
+        def demote(data):
+            for p in data["phones"]:
+                p["kind"] = "chat"
+        self.assertEqual(self.waiting(lambda: self.change_phones(demote))["state"], "failed")
+        self.assertFalse(os.path.exists(self.ran))
+
+    def test_phones_that_cannot_be_read_run_nothing(self):
+        self.assertEqual(self.waiting(lambda: self.change_phones(lambda d: d.clear() or d.update(phones=5)))["state"], "failed")
+        self.assertFalse(os.path.exists(self.ran))
+
+    def test_a_phone_still_paired_runs_what_waited(self):
+        self.assertEqual(self.waiting(lambda: self.phones.revoke("Chat phone"))["state"], "done")
+        self.assertTrue(os.path.exists(self.ran))
 
     def test_too_many_waiting(self):
         go = threading.Event()

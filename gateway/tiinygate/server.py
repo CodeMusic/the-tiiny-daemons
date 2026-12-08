@@ -414,15 +414,21 @@ class Handler(BaseHTTPRequestHandler):
         rest = commandsmod.fits(command, text)
         if rest is None:
             return self._json(409, {"error": "that message does not fit the command"})
-        store, action = srv.commands, srv.actions.actions[command.action]
+        phones, store, action = srv.phones, srv.commands, srv.actions.actions[command.action]
 
         def work(report):
             try:
-                now = store.find(command.id)  # it may have waited behind another, and the owner may have changed it
+                now = store.find(command.id)  # it may have waited, and the owner changed it, or cut off the phone, meanwhile
             except commandsmod.Unreadable:
                 now = None
             if now != command:
                 raise JobError("that command was changed just now; try again")
+            try:
+                asker = next((p for p in phones.list() if p.key_hash == phone.key_hash), None)
+            except Exception:  # unreadable phone list: nobody gets in
+                asker = None
+            if asker is None or not commandsmod.may_use(command, asker.kind):
+                raise JobError("this phone may no longer use that command")
             result = action.run(dict(command.fields), text, rest, daemon, report)
             if not isinstance(result, Result) or not isinstance(result.text, str):
                 raise JobError("the command came back with nothing")

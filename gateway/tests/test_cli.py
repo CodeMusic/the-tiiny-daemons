@@ -4,8 +4,12 @@ import io
 import json
 import os
 import plistlib
+import re
+import signal
 import socket
 import stat
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -14,6 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import support  # noqa: F401
 from commands_home import wait_until
 from tiinygate import cli, config, standin
+from tiinygate.commands import Command, Commands, Rule
 
 REAL_DEFAULT = cli.LOCAL_CLOUD  # read before any test can change it
 from tiinygate.phones import Phones
@@ -375,6 +380,60 @@ class SettingsPageTests(Base):
         p = Phones(os.path.join(self.home, "phones.json"))
         key = p.pair(p.code("owner"), "P")[0]
         self.assertEqual(self.get(box["server"].server_address[1], "/commands", key=key), (200, b'{"commands": []}'))
+
+
+@unittest.skipIf(os.name == "nt", "signals")
+class StoppedTests(Base):
+    def kill(self, pid):
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
+
+    def alive(self, pid):
+        try:
+            os.kill(pid, 0)
+            return True
+        except ProcessLookupError:
+            return False
+
+    def test_being_told_to_stop_ends_scripts_and_the_page(self):
+        """The real program, sent SIGTERM as a start-at-login service is, with a script running and another waiting."""
+        self.setup_ok()
+        pids = os.path.join(self.tmp.name, "pids")
+        os.makedirs(os.path.join(self.home, "scripts"))
+        with open(os.path.join(self.home, "scripts", "slow.py"), "w") as f:
+            f.write("import os, time\nwith open(%r, 'a') as f:\n    f.write('%%d\\n' %% os.getpid())\ntime.sleep(60)\n" % pids)
+        Commands(os.path.join(self.home, "commands.json")).save(
+            Command(id="slow", name="Slow", rules=[Rule("is", "go")], action="script", fields={"script": "slow.py"}))
+        p = Phones(os.path.join(self.home, "phones.json"))
+        key = p.pair(p.code("owner"), "P")[0]
+        said = os.path.join(self.tmp.name, "said")
+        with open(said, "w") as out:
+            proc = subprocess.Popen([sys.executable, "-m", "tiinygate", "serve", "--page-port", "0", "--home", self.home],
+                                    cwd=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."), stdout=out, stderr=out)
+        self.addCleanup(proc.wait)
+        self.addCleanup(lambda: proc.poll() is None and proc.kill())
+
+        def read(path):
+            if not os.path.exists(path):
+                return ""
+            with open(path) as f:
+                return f.read()
+
+        def started():
+            return [int(x) for x in read(pids).split("\n")[:-1]]
+        self.addCleanup(lambda: [self.kill(x) for x in started()])
+        told = os.path.join(self.home, "page.json")
+        self.assertTrue(wait_until(lambda: os.path.exists(told)), read(said))
+        port = int(re.search(r"listening on http://127.0.0.1:(\d+)", read(said)).group(1))
+        for _ in range(2):
+            self.assertEqual(self.get(port, "/commands/slow/run", "POST", {"text": "go"}, key)[0], 202)
+        self.assertTrue(wait_until(lambda: len(started()) == 1), read(said))
+        proc.send_signal(signal.SIGTERM)
+        proc.wait(15)
+        self.assertEqual(proc.returncode, 0, read(said))
+        self.assertFalse(os.path.exists(told))
+        self.assertEqual(len(started()), 1)
+        self.assertTrue(wait_until(lambda: not self.alive(started()[0]), 3), "the script was left running")
 
 
 class PairTests(Base):

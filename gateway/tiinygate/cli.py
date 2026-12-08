@@ -8,6 +8,7 @@ import errno
 import getpass
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -248,6 +249,27 @@ def commands_page(store: Commands, registry, home: str, port: int, ctx: Context)
         srv.server_close()
 
 
+@contextlib.contextmanager
+def stopped_kindly():
+    """SIGTERM (how a start-at-login service is stopped) becomes Ctrl+C, so everything is put away; a second changes nothing."""
+    if threading.current_thread() is not threading.main_thread():  # only the main thread may say
+        yield
+        return
+    told = []
+
+    def stop(*_):
+        if not told:
+            told.append(True)
+            raise KeyboardInterrupt
+
+    before = signal.signal(signal.SIGTERM, stop)
+    try:
+        yield
+    finally:
+        if not told:  # once told, it stays put: what runs at exit (ending scripts) is not to be cut short
+            signal.signal(signal.SIGTERM, before)
+
+
 def run_gateway(cfg: Config, phones: Phones, jobs: Jobs, ctx: Context, lines: List[str], home: Optional[str] = None,
                 page_port: int = page.PORT) -> int:
     """Serve until stopped. With a home, the owner's commands too, and the page they are made on."""
@@ -265,7 +287,7 @@ def run_gateway(cfg: Config, phones: Phones, jobs: Jobs, ctx: Context, lines: Li
         ctx.out("Gateway listening on http://127.0.0.1:%d (this computer only). Press Ctrl+C to stop." % port)
         for line in lines:
             ctx.out(line)
-        with commands_page(store, registry, home, page_port, ctx) if home else contextlib.nullcontext():
+        with stopped_kindly(), commands_page(store, registry, home, page_port, ctx) if home else contextlib.nullcontext():
             if ctx.serving:
                 ctx.serving(gate)
             try:
