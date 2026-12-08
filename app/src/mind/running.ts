@@ -1,9 +1,14 @@
 import { AppState } from 'react-native';
 
+import { answers } from '../chat/running';
 import { daemonOf } from '../daemons/catalog';
 import { keep, minds } from '../store/db';
 import { loadSettings } from '../store/settings';
+import { Scoring } from './scoring';
 import type { MindConfig } from './types';
+
+/** The app's one queue of exchanges to score. */
+export const scoring = new Scoring(answers);
 
 /** How minds work, as Settings has it at this moment. */
 export const mindConfig = (): MindConfig => loadSettings(keep).mind;

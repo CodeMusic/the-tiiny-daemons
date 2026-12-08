@@ -2,13 +2,13 @@
 import { useMemo, useSyncExternalStore } from 'react';
 import { Alert, ScrollView, StyleSheet } from 'react-native';
 
-import type { Daemon } from '../daemons/catalog';
+import { daemonOf, type Daemon } from '../daemons/catalog';
 import { AXES, TRAITS } from '../mind/curve';
-import { moodAt, setBase, setValues } from '../mind/mood';
+import { moodAt, type Change } from '../mind/mood';
 import type { Axis, MindConfig, Trait } from '../mind/types';
 import { feeling } from '../mind/words';
 import { minds } from '../store/db';
-import type { Change } from '../store/settings';
+import type { Change as SettingsChange } from '../store/settings';
 import { confirm, Line, Section, SwitchLine } from './parts';
 import { Sheet } from './Sheet';
 import { Slider } from './Slider';
@@ -33,7 +33,7 @@ const MOOD: Record<Axis, [string, string, string]> = {
 
 const count = (one: string, more = `${one}s`) => (n: number) => `${n} ${n === 1 ? one : more}`;
 
-type Props = { up: boolean, daemon: Daemon | null, cfg: MindConfig, onChange: (change: Change) => void, onClose: () => void };
+type Props = { up: boolean, daemon: Daemon | null, cfg: MindConfig, onChange: (change: SettingsChange) => void, onClose: () => void };
 
 export function MindSettings({ up, daemon, cfg, onChange, onClose }: Props) {
   return (
@@ -53,24 +53,29 @@ function One({ daemon, cfg }: { daemon: Daemon, cfg: MindConfig }) {
     return { mind, mood: moodAt(mind, mind.seen, cfg), words: feeling(mind, mind.seen, cfg).words };
   }, [daemon, cfg, rounds]);
   // Only what was slid is changed, in the mind as it is by then.
-  const slid = (work: typeof setValues, change: Parameters<typeof setValues>[1]) => orSay(() => minds.change(daemon, cfg, (now, at) => work(now, change, at, cfg)));
+  const set = (change: Change) => orSay(() => minds.set(daemon, cfg, change));
+  const setNature = (change: Change) => orSay(() => minds.setNature(daemon, cfg, change));
   const calm = async () => {
     if (await confirm(`Put ${daemon.name} back to its nature?`, 'Its mood and its personality go back to the values under Its nature, and it lets go of any thought it is stuck on.', 'Back to its nature')) orSay(() => minds.calm(daemon, cfg));
+  };
+  const forget = async () => {
+    if (await confirm(`Put ${daemon.name} back as the game has it?`, 'Everything you set by hand here goes, and so does all it feels and has become.', 'As the game has it', true)) orSay(() => minds.forget(daemon));
   };
   return (
     <>
       <Section title={`How ${daemon.name} feels now`} note="This goes back to its nature by itself, in time.">
         <Line first name={words[0].toUpperCase() + words.slice(1)} />
         {mind.thought && <Line name={`It keeps thinking of this: ${mind.thought.why}`} />}
-        {AXES.map((a) => <Slider key={a} name={MOOD[a][0]} ends={[MOOD[a][1], MOOD[a][2]]} from={-10} to={10} value={mood[a]} onChange={(v) => slid(setValues, { m: { [a]: v } })} />)}
+        {AXES.map((a) => <Slider key={a} name={MOOD[a][0]} ends={[MOOD[a][1], MOOD[a][2]]} from={-10} to={10} value={mood[a]} onChange={(v) => set({ m: { [a]: v } })} />)}
       </Section>
       <Section title="Its personality now">
-        {TRAITS.map((t, i) => <Slider key={t} first={!i} name={TRAIT[t][0]} ends={[TRAIT[t][1], TRAIT[t][2]]} from={-10} to={10} value={mind.p[t]} onChange={(v) => slid(setValues, { p: { [t]: v } })} />)}
+        {TRAITS.map((t, i) => <Slider key={t} first={!i} name={TRAIT[t][0]} ends={[TRAIT[t][1], TRAIT[t][2]]} from={-10} to={10} value={mind.p[t]} onChange={(v) => set({ p: { [t]: v } })} />)}
       </Section>
       <Section title="Its nature" note="What its mood goes back to, and how far its personality can change from.">
-        {AXES.map((a, i) => <Slider key={a} first={!i} name={MOOD[a][0]} ends={[MOOD[a][1], MOOD[a][2]]} from={-10} to={10} value={mind.base.m[a]} onChange={(v) => slid(setBase, { m: { [a]: v } })} />)}
-        {TRAITS.map((t) => <Slider key={t} name={TRAIT[t][0]} ends={[TRAIT[t][1], TRAIT[t][2]]} from={-10} to={10} value={mind.base.p[t]} onChange={(v) => slid(setBase, { p: { [t]: v } })} />)}
+        {AXES.map((a, i) => <Slider key={a} first={!i} name={MOOD[a][0]} ends={[MOOD[a][1], MOOD[a][2]]} from={-10} to={10} value={mind.base.m[a]} onChange={(v) => setNature({ m: { [a]: v } })} />)}
+        {TRAITS.map((t) => <Slider key={t} name={TRAIT[t][0]} ends={[TRAIT[t][1], TRAIT[t][2]]} from={-10} to={10} value={mind.base.p[t]} onChange={(v) => setNature({ p: { [t]: v } })} />)}
         <Line link name="Back to its nature" onPress={calm} />
+        <Line link name="Back as the game has it" onPress={forget} />
       </Section>
     </>
   );
@@ -79,7 +84,7 @@ function One({ daemon, cfg }: { daemon: Daemon, cfg: MindConfig }) {
 function Every({ cfg, onChange }: Pick<Props, 'cfg' | 'onChange'>) {
   const set = (part: Partial<MindConfig>) => onChange((now) => ({ mind: { ...now.mind, ...part } }));
   const calm = async () => {
-    if (await confirm('Put every daemon back to its nature?', 'The mood and personality of every daemon go back to the values under its nature.', 'Back to their natures')) orSay(() => minds.calmAll());
+    if (await confirm('Put every daemon back to its nature?', 'The mood and personality of every daemon go back to the values under its nature.', 'Back to their natures')) orSay(() => minds.calmAll(daemonOf, cfg));
   };
   return (
     <Section title="Every daemon">

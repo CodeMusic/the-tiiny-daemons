@@ -4,7 +4,10 @@ import { daemonOf } from '../daemons/catalog';
 import type { AskMind } from '../minds/ask';
 import { Chats, type Sql } from '../store/chats';
 import { memory } from '../store/memory';
+import { askMinds } from '../minds/chain';
+import { Gateway } from '../net/gateway';
 import { Minds, talkMoves } from './minds';
+import { Scoring } from './scoring';
 import { moodAt, newMind, push, setValues } from './mood';
 import { DEFAULT_MIND, type Mind } from './types';
 
@@ -44,10 +47,10 @@ describe("a daemon's mind", () => {
     const mind = open().load(a, cfg);
     expect(mind.seen).toBe(now);
     expect(mind.extreme.length + Object.keys(mind.drifted).length).toBeGreaterThan(0);
-    expect(JSON.parse(sql.all<{ mind: string }>('SELECT mind FROM minds')[0].mind)).toEqual(mind);
+    expect(JSON.parse(sql.all<{ mind: string }>('SELECT mind FROM minds')[0].mind).mind).toEqual(mind);
   });
 
-  it.each(['', '{', 'null', '[]', '7', '"x"', '{}', '{"base":{}}', '{"base":{"p":{},"m":null}}', '{"base":{"p":{"O":"x"},"m":{}}}'])('that cannot be read is begun afresh: %s', (bad) => {
+  it.each(['', '{', 'null', '[]', '7', '"x"', '{}', '{"base":{}}', '{"base":{"p":{},"m":null}}', '{"mind":{"base":{"p":{"O":"x"},"m":{}}}}', '{"mind":{},"own":5,"set":5}'])('that cannot be read is begun afresh: %s', (bad) => {
     set(6);
     sql.run('UPDATE minds SET mind = ?', bad);
     expect(minds.load(a, cfg)).toEqual(newMind(a.base, now));
@@ -57,8 +60,8 @@ describe("a daemon's mind", () => {
 
   it('that is only partly damaged keeps the rest', () => {
     set(6);
-    const kept = JSON.parse(sql.all<{ mind: string }>('SELECT mind FROM minds')[0].mind) as Mind;
-    sql.run('UPDATE minds SET mind = ?', JSON.stringify({ ...kept, thought: 5, extreme: [null], drifted: 'x', seen: 'x' }));
+    const kept = JSON.parse(sql.all<{ mind: string }>('SELECT mind FROM minds')[0].mind) as { mind: Mind };
+    sql.run('UPDATE minds SET mind = ?', JSON.stringify({ mind: { ...kept.mind, thought: 5, extreme: [null], drifted: 'x', seen: 'x' }, own: 5, set: 'x' }));
     expect(sad()).toBe(6);
   });
 
@@ -79,7 +82,7 @@ describe("a daemon's mind", () => {
     minds.calm(a, cfg);
     expect([sad(a), sad(b)]).toEqual([a.base.m.sad, 6]);
     sql.run('INSERT INTO minds (daemon, mind) VALUES (2, ?)', '{');
-    minds.calmAll();
+    minds.calmAll(daemonOf, cfg);
     expect(sad(b)).toBe(b.base.m.sad);
   });
 
@@ -226,5 +229,165 @@ describe('in a chat', () => {
     answers.send(thread, 'Hi again', { ...throws, onAnswered: () => { void talkMoves(async () => { throw new Error('gone'); }, { minds, daemon: a, said: 'x', answered: 'y', cfg: () => cfg }); } });
     await settled();
     expect(chats.messages(thread).map((m) => m.state)).toEqual(['whole', 'whole', 'whole', 'whole']);
+  });
+});
+
+describe('its nature', () => {
+  const zero = { p: { O: 0, C: 0, E: 0, A: 0, N: 0 }, m: { glad: 0, mad: 0, sad: 0, afraid: 0, companionship: 0, belonging: 0, engagement: 0, excitement: 0 } };
+  const was = { id: 5, base: zero };
+  const is = { id: 5, base: { p: { ...zero.p, N: 3 }, m: { ...zero.m, sad: 4 } } }; // the game's own, written anew
+  const mood = (w = is) => moodAt(minds.load(w, cfg), now, cfg);
+  const touch = () => minds.change(was, cfg, (m, t) => setValues(m, { m: { glad: 4 } }, t, cfg));
+
+  it("is the game's, when the game's changes: an untouched mood fades to it with no jump, and another's fade is left alone", () => {
+    touch();
+    now += HOUR;
+    expect(mood()).toMatchObject({ sad: 0, glad: 3 });
+    now += 2 * HOUR;
+    expect(mood()).toMatchObject({ sad: 2, glad: 1 });
+    now += 2 * HOUR;
+    expect(mood()).toMatchObject({ sad: 4, glad: 0 });
+    expect(minds.load(is, cfg).base).toEqual(is.base);
+  });
+
+  it('an untouched trait follows it, keeping what drift added, within its limit', () => {
+    touch();
+    expect(minds.load(is, cfg).p.N).toBe(3);
+    for (const [drift, p] of [[2, 5], [-2, 1], [9, 7]]) {
+      minds.forget(was);
+      minds.change(was, cfg, (m) => ({ ...m, p: { ...m.p, N: drift } }));
+      expect(minds.load(is, cfg).p.N).toBe(p);
+      expect(minds.load(is, cfg).p.N).toBe(p); // once
+    }
+  });
+
+  it('a score that comes first after the change sees it too', () => {
+    touch();
+    minds.change(is, cfg, (m) => m);
+    expect(minds.load(is, cfg)).toMatchObject({ base: is.base, p: { N: 3 } });
+  });
+
+  it('a value set by hand stays as it was set: of its nature, or of its personality now', () => {
+    minds.setNature(was, cfg, { p: { O: 5 }, m: { sad: -6 } });
+    minds.setNature(was, cfg, { p: { C: 2 } });
+    minds.set(was, cfg, { p: { N: -7 } });
+    const mind = minds.load(is, cfg);
+    expect(mind.base.m.sad).toBe(-6);
+    expect(mind.base.p).toMatchObject({ O: 5, C: 2, N: 3 });
+    expect(mind.p.N).toBe(-7);
+  });
+
+  it('keeps only what was set by hand of it, not the rest', () => {
+    minds.setNature(was, cfg, { m: { sad: -6 } });
+    expect(JSON.parse(sql.all<{ mind: string }>('SELECT mind FROM minds')[0].mind).own).toEqual({ p: {}, m: { sad: -6 } });
+  });
+
+  it("gone back to, is with what was set by hand; the game's own values are without", () => {
+    minds.setNature(was, cfg, { m: { sad: -6 } });
+    minds.set(was, cfg, { p: { N: -7 }, m: { sad: 9 } });
+    minds.calm(is, cfg);
+    expect(minds.load(is, cfg)).toMatchObject({ base: { m: { sad: -6 } }, p: { N: 3 } });
+    expect(mood().sad).toBe(-6);
+    minds.forget(is);
+    expect(minds.load(is, cfg)).toEqual(newMind(is.base, now));
+  });
+
+  it('all at once, each goes back to its own, as the game has it now', () => {
+    touch();
+    minds.calmAll((id) => (id === 5 ? is : null), cfg);
+    expect(mood()).toMatchObject({ sad: 4, glad: 0 });
+  });
+});
+
+describe('one score at a time, after whatever a person is waiting for', () => {
+  let waiting: boolean;
+  let tell: () => void;
+  let scoring: Scoring;
+  let begun: number[];
+  let ends: (() => void)[];
+  const add = (n: number) => scoring.add(() => { begun.push(n); return new Promise((ok) => { ends.push(ok); }); });
+  beforeEach(() => {
+    waiting = false;
+    tell = () => {};
+    scoring = new Scoring({ busy: () => waiting, subscribe: (t) => { tell = t; return () => { tell = () => {}; }; } });
+    begun = [];
+    ends = [];
+  });
+
+  it('the next waits for the one before', async () => {
+    add(1);
+    add(2);
+    await settled();
+    expect(begun).toEqual([1]);
+    ends[0]();
+    await settled();
+    expect(begun).toEqual([1, 2]);
+  });
+
+  it('none begins while a message is being answered', async () => {
+    waiting = true;
+    add(1);
+    await settled();
+    tell(); // only more of the answer
+    await settled();
+    expect(begun).toEqual([]);
+    waiting = false;
+    tell();
+    await settled();
+    expect(begun).toEqual([1]);
+    add(2);
+    waiting = true; // sent while the first was being scored
+    ends[0]();
+    await settled();
+    expect(begun).toEqual([1]);
+    waiting = false;
+    tell();
+    await settled();
+    expect(begun).toEqual([1, 2]);
+  });
+
+  it('one that breaks does not stop the rest', async () => {
+    scoring.add(() => { throw new Error('x'); });
+    scoring.add(async () => { throw new Error('x'); });
+    add(3);
+    await settled();
+    expect(begun).toEqual([3]);
+  });
+
+  it('in a chat: a second message is answered before the first is scored, both move it, and each score goes only where its message might', async () => {
+    const chats = new Chats(sql);
+    const answers = new Answers(chats);
+    scoring = new Scoring(answers);
+    const asked: [string, string, unknown][] = [];
+    const replies: (() => void)[] = [];
+    const gateway = new Gateway('http://localhost:1', 'k', {
+      fetch: async (url, init) => {
+        if (url.endsWith('/health')) return new Response('{"ok":true,"gateway":"tiiny-daemons"}');
+        const body = JSON.parse(init.body as string);
+        const score = body.messages[0].content.includes('JSON');
+        asked.push([score ? 'score' : 'chat', (init.headers as Record<string, string>)['X-Allow'], body.max_tokens]);
+        if (!score) await new Promise<void>((ok) => replies.push(ok));
+        const content = score ? '{"shifts":{"glad":1}}' : 'Hello.';
+        return new Response(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\ndata: [DONE]\n\n`, { headers: { 'X-Mind': 'tiiny' } });
+      },
+    });
+    const thread = chats.newThread({ mode: 'daemons', daemon: '343', title: '', model: '' });
+    const say = (world: boolean) => {
+      const ask = askMinds(gateway, { home: false, world, phone: false }, null);
+      answers.send(thread, 'Hi', { ask, system: 'S', model: '', onAnswered: (said, answered) => { void scoring.add(() => talkMoves(ask, { minds, daemon: a, said, answered, cfg: () => cfg })); } });
+    };
+    const before = moodAt(minds.load(a, cfg), now, cfg).glad;
+    say(true);
+    await settled(20);
+    replies[0]();
+    let sent = false;
+    const un = answers.subscribe(() => { if (!answers.busy() && !sent) { sent = true; say(false); } }); // sent the moment it is answered
+    await settled(20);
+    expect(asked.map(([what]) => what)).toEqual(['chat', 'chat']);
+    replies[1]();
+    await settled(30);
+    un();
+    expect(asked).toEqual([['chat', 'world', undefined], ['chat', 'tiiny', undefined], ['score', 'world', expect.any(Number)], ['score', 'tiiny', expect.any(Number)]]);
+    expect(moodAt(minds.load(a, cfg), now, cfg).glad).toBe(before + 2);
   });
 });

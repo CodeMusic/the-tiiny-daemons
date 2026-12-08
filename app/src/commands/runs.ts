@@ -1,7 +1,7 @@
 // Commands being run: each is a job on the home computer, and a bubble in a conversation, kept in the database. So an app closed part
 // way finds it again by the job's id. It is asked after only while somebody looks, and is never started twice.
-// What comes back is data: it is shown, and nothing else is ever done with it.
-// The conversation keeps what came back just as it came. In DAEMONS mode a daemon then says it in its own way (daemons/retell.ts), beside it.
+// What comes back is data: it is kept just as it came, and shown, and it never starts or changes anything. In DAEMONS mode it is also
+// told, once, to the daemon's mind at home or on this phone, which says it in its own way (daemons/retell.ts), shown beside it.
 import { GatewayError, type Gateway, type Job } from '../net/gateway';
 import { CutOff, within } from '../net/sse';
 import type { Chats, Retelling, Run } from '../store/chats';
@@ -179,11 +179,13 @@ export class Runs {
 
   /** What the home computer says of it. Whether it is over. */
   #hear(id: number, job: Job): boolean {
+    const run = this.#chats.run(id);
+    if (!run || run.state === 'done') return true; // deleted, or another look heard first
     if (job.state === 'failed') {
       this.#save(id, { state: 'failed', why: job.error ? `That didn't work: ${job.error}.` : FAILED });
       return true;
     }
-    const starting = this.#chats.run(id)?.state === 'starting';
+    const starting = run?.state === 'starting';
     if (starting && (typeof job.id !== 'string' || !job.id)) { // nothing to ask after it by
       this.#save(id, { state: 'failed', why: UNSURE });
       return true;

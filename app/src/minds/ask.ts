@@ -4,8 +4,8 @@ import { CutOff, readSse, within, type Delta } from '../net/sse';
 import { PhoneFault } from './phone';
 
 export type Turn = { role: 'user' | 'assistant', content: string };
-/** `shortSystem` is for a mind too small for `system`. `model` "" is whichever; `thinking` undefined is the model's own way. */
-export type Question = { system: string, shortSystem: string, messages: Turn[], model: string, task: Task, thinking?: boolean };
+/** `shortSystem` is for a mind too small for `system`. `model` "" is whichever; `thinking` undefined is the model's own way. `maxTokens` is not the phone's AI's to keep to. */
+export type Question = { system: string, shortSystem: string, messages: Turn[], model: string, task: Task, thinking?: boolean, maxTokens?: number };
 /** A piece of an answer; `by`, said once as it begins, is who gives it ("tiiny", "phone", or another mind's name). */
 export type Heard = Delta & { by?: string };
 export type AskMind = (question: Question, onDelta: (d: Heard) => void, signal: AbortSignal) => Promise<{ text: string, by: string }>;
@@ -14,9 +14,9 @@ const BEGIN_MS = 120_000; // the gateway may take about 100 s choosing who answe
 const REACH_MS = 6_000; // but says at once that it is there
 
 export const askGateway = (gateway: Gateway, allow: Allow, { beginMs = BEGIN_MS, reachMs = REACH_MS } = {}): AskMind => async (question, onDelta, signal) => {
-  const { system, model, thinking, task } = question;
+  const { system, model, thinking, task, maxTokens } = question;
   const messages: ChatMessage[] = [...(system ? [{ role: 'system' as const, content: system }] : []), ...question.messages];
-  const request = { messages, ...(model ? { model } : {}), ...(thinking === undefined ? {} : { thinking_enabled: thinking }) };
+  const request = { messages, ...(model ? { model } : {}), ...(thinking === undefined ? {} : { thinking_enabled: thinking }), ...(maxTokens === undefined ? {} : { max_tokens: maxTokens }) };
   const connection = new AbortController();
   try {
     const { mind, body } = await within(() => Promise.race([
@@ -38,12 +38,17 @@ export const askGateway = (gateway: Gateway, allow: Allow, { beginMs = BEGIN_MS,
 
 const ONCE_MS = 180_000;
 
-/** One answer, all at once, for something other than a conversation; null if none came, whatever went wrong. */
-export async function askOnce(ask: AskMind, question: Question, ms = ONCE_MS): Promise<{ text: string, by: string } | null> {
+/** One answer, all at once, for something other than a conversation; null if none came, whatever went wrong, or it took too long or too many letters (with any thinking). */
+export async function askOnce(ask: AskMind, question: Question, { ms = ONCE_MS, most = Infinity } = {}): Promise<{ text: string, by: string } | null> {
   const stop = new AbortController();
   try {
-    const { text, by } = await within(() => ask(question, () => {}, stop.signal), ms);
-    return text.trim() ? { text: text.trim(), by } : null;
+    let got = 0;
+    const heard = (d: Heard) => {
+      got += (d.text?.length ?? 0) + (d.thinking?.length ?? 0);
+      if (got > most) stop.abort();
+    };
+    const { text, by } = await within(() => ask(question, heard, stop.signal), ms, stop.signal);
+    return text.trim() && text.length <= most ? { text: text.trim(), by } : null;
   } catch {
     return null;
   } finally {

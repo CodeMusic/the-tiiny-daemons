@@ -78,7 +78,7 @@ export function push(mind: Mind, shifts: Partial<Record<Axis, number>>, why: str
   return next;
 }
 
-type Change = { p?: Partial<Record<Trait, number>>, m?: Partial<Record<Axis, number>> };
+export type Change = { p?: Partial<Record<Trait, number>>, m?: Partial<Record<Axis, number>> };
 
 /**
  * Change its nature by hand (Settings > Mind, its base values): what it is and feels now stays, and fades on to the new
@@ -93,6 +93,31 @@ export function setBase(mind: Mind, change: Change, now: number, cfg: MindConfig
   for (const a of AXES) if (typeof change?.m?.[a] === 'number' && !Number.isNaN(change.m[a])) next.base.m[a] = clamp(change.m[a]);
   const th = next.thought;
   if (th && Math.abs(valueAt(next, th.axis, now, sane(cfg).T) - next.base.m[th.axis]) < 2) release(next, now, sane(cfg).T);
+  return next;
+}
+
+/**
+ * The mind on a nature that has become this one, though nobody changed it by hand. A mood whose base moved fades to the new one from
+ * where it stands now. A trait whose base moved goes with it, keeping what drift had added, within the limit; but not one of `set`,
+ * which were set by hand. Everything else is left alone.
+ */
+export function rebase(mind: Mind, base: Base, set: readonly Trait[], now: number, cfg: MindConfig): Mind {
+  const c = sane(cfg);
+  const next = settle(mind, now, cfg);
+  if (!isTime(now)) return next;
+  for (const t of TRAITS) {
+    const was = next.base.p[t];
+    if (was === base.p[t]) continue;
+    if (!set.includes(t)) next.p[t] = clamp(base.p[t] + clamp(next.p[t] - was, 0, -c.most, c.most));
+    next.base.p[t] = base.p[t];
+  }
+  for (const a of AXES) {
+    if (next.base.m[a] === base.m[a]) continue;
+    if (next.thought?.axis !== a) next.m[a] = { v: valueAt(next, a, now, c.T), at: now };
+    next.base.m[a] = base.m[a];
+  }
+  const th = next.thought;
+  if (th && Math.abs(valueAt(next, th.axis, now, c.T) - next.base.m[th.axis]) < 2) release(next, now, c.T);
   return next;
 }
 

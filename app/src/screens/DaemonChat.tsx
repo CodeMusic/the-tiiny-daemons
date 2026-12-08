@@ -7,7 +7,7 @@ import type { Daemon } from '../daemons/catalog';
 import { systemFor } from '../daemons/prompt';
 import { beginTalk, gateOf, talkWith } from '../daemons/talk';
 import { talkMoves } from '../mind/minds';
-import { mindConfig } from '../mind/running';
+import { mindConfig, scoring } from '../mind/running';
 import { chats, minds } from '../store/db';
 import { themed } from '../theme/use';
 import { ModelButton, ModelMissing, ModelSheet } from './ChatSheets';
@@ -48,7 +48,7 @@ export function DaemonChat({ daemon, onLeave, ...props }: ChatProps & { daemon: 
       if (thread === null) shrink.begin();
       setSaid((n) => n + 1);
     },
-    onAnswered: (ask, said, answered) => { void talkMoves(ask, { minds, daemon, said, answered, cfg: mindConfig }); },
+    onAnswered: (ask, said, answered) => { void scoring.add(() => talkMoves(ask, { minds, daemon, said, answered, cfg: mindConfig })); },
   });
 
   const { place } = shrink;

@@ -178,6 +178,28 @@ describe('a command that is run', () => {
   });
 });
 
+describe('being done', () => {
+  it('is told of once, though two looks hear of it, and what was shown stays', async () => {
+    const told: number[] = [];
+    runs.onDone((m) => told.push(m));
+    const id = begin();
+    const replies: ((j: Job) => void)[] = [];
+    job = () => new Promise((ok) => replies.push(ok));
+    const leave = runs.look(thread, home);
+    await settle();
+    leave();
+    runs.look(thread, home);
+    await settle();
+    expect(replies).toHaveLength(2);
+    replies[0](done('One.'));
+    await settle();
+    replies[1](done('Two.'));
+    await settle();
+    expect(told).toEqual([id]);
+    expect(kept(id).text).toBe('One.');
+  });
+});
+
 describe('the app closed part way', () => {
   it('finds it again by its id, and carries on', async () => {
     const id = begin();

@@ -58,6 +58,9 @@ export class Answers {
   /** The answer coming in this conversation, if one is. The same object until there is more. */
   live = (thread: number): Live | null => this.#going.get(thread)?.shown ?? null;
 
+  /** Whether an answer is coming, in any conversation. */
+  busy = (): boolean => this.#going.size > 0;
+
   /** Why an answer did not finish, if that was since the app was opened. */
   why = (message: number): string | null => this.#whys.get(message) ?? null;
 
