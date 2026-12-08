@@ -45,6 +45,12 @@ personal. **Tasks 3, 9 and 16 read this file.**
 Agents: TiinyOS's documents give **no install call** for web apps (help-agent.md says install in TiinyOS), so the app
 says *Use TiinyOS*. `GET /api/services` only lists them.
 
+**Video: what the gateway sends is partly a guess** (actions/video.py). The calls are documented; their fields were not
+recorded from this device. It sends `{model, prompt, size: "832x480", seconds: "4"}` and reads `id`, `status` (`completed`,
+`failed`; `expired` and `cancelled` are guesses; anything else is still going) and `progress` (0 to 100). Those names, but for the two guesses, are from
+someone else's unofficial notes, made with another TiinyOS ([thezolon/tiiny-api-notes](https://github.com/thezolon/tiiny-api-notes)).
+How long the Tiiny keeps a video is not known, so it is fetched the moment it is done. The gateway never deletes one.
+
 ## What was loaded on this device at the time
 
 Only `Qwen/Qwen3.6-35B-A3B` (a chat model). **ACE-Step (`ACE-Step/AceStep-XL-Turbo`) is downloaded but not loaded;

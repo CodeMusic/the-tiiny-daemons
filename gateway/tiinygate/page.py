@@ -133,7 +133,7 @@ class PageHandler(Handler):
         if method == "GET" and self.path == "/alive":
             return self._reply(200, {"page": "tiiny-daemons", "run": srv.run})
         get, post = {"/api/state": self._state}, {"/api/save": self._save, "/api/delete": self._delete, "/api/on": self._on,
-                                                  "/api/move": self._move, "/api/try": self._try}
+                                                  "/api/move": self._move, "/api/try": self._try, "/api/experiments": self._experiments}
         do = {"GET": get, "POST": post}.get(method, {}).get(self.path)
         if do is None:
             return self._refuse(404, "not found")
@@ -178,9 +178,10 @@ class PageHandler(Handler):
         srv = self.server
         try:
             found, problem = [asdict(c) for c in srv.store.list()], ""
+            experiments = srv.store.experiments()
         except commands.Unreadable:
-            found, problem = [], self._unreadable()
-        return {"commands": found, "problem": problem, "actions": srv.registry.describe(), "broken": srv.registry.broken}
+            found, problem, experiments = [], self._unreadable(), False
+        return {"commands": found, "experiments": experiments, "problem": problem, "actions": srv.registry.describe(), "broken": srv.registry.broken}
 
     @staticmethod
     def _id(req) -> str:
@@ -213,6 +214,12 @@ class PageHandler(Handler):
         if not isinstance(req.get("on"), bool):
             raise _No(400, "That could not be read.")
         self.server.store.set_on(self._id(req), req["on"])
+        return {}
+
+    def _experiments(self, req):
+        if not isinstance(req.get("on"), bool):
+            raise _No(400, "That could not be read.")
+        self.server.store.set_experiments(req["on"])
         return {}
 
     def _move(self, req):

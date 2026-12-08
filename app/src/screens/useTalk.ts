@@ -78,11 +78,11 @@ export function useTalk({ gateway, settings, commands, up, thread, daemon, gate,
     try {
       return await sendTyped(words, {
         commands: now(commands),
-        fresh: async () => now(await gateway.commands()),
+        fresh: async () => now(await gateway.commands(settings.experiments)),
         gate,
         ask,
         chat: (said) => say(said, (to) => answers.send(to, said, how())),
-        run: (command, said) => say(said, (to) => runCommand(command, said, { thread: to, daemon, gateway, runs, song: () => settled()?.(to, said) })),
+        run: (command, said) => say(said, (to) => runCommand(command, said, { thread: to, daemon, gateway, runs, experiments: settings.experiments, song: () => settled()?.(to, said) })),
       });
     } catch {
       Alert.alert('Not sent', "This iPhone couldn't keep your message. Check that it has room left.");

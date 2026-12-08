@@ -376,7 +376,7 @@ class SettingsPageTests(Base):
         self.setup_ok()
         box = self.serve_in_thread(self.ctx())
         self.assertTrue(os.path.isdir(os.path.join(self.home, "scripts")))
-        self.assertEqual(sorted(box["server"].actions.actions), ["open_app", "script", "web"])
+        self.assertEqual(sorted(box["server"].actions.actions), ["open_app", "script", "sing", "skill", "video", "web"])
         p = Phones(os.path.join(self.home, "phones.json"))
         key = p.pair(p.code("owner"), "P")[0]
         self.assertEqual(self.get(box["server"].server_address[1], "/commands", key=key), (200, b'{"commands": []}'))

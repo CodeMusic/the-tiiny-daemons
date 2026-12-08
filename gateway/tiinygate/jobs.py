@@ -182,6 +182,10 @@ class Jobs:
             job = self._mine(ident, owner_key_hash)
             return job.state if job else None
 
+    def unfinished(self) -> int:
+        with self._lock:
+            return sum(j.finished_at is None for j in self._jobs.values())
+
     # ---- tidying ----
     def sweep(self) -> None:
         """Forget finished jobs six hours old, and the oldest past the limit; their files go with them."""

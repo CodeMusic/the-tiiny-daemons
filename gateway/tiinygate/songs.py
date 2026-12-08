@@ -140,9 +140,14 @@ def _fine(status: int) -> None:
         raise _Failed("refused")
 
 
-def _follow(look):
-    """What look() comes back with, looking again while that is None. A song that takes minutes is not lost to a bad moment."""
-    end, stumbles = time.monotonic() + MAX_WAIT_S, 0
+class Slow(_Failed):
+    """It was still not made when the time was up."""
+
+
+def follow(look, end: float, poll_s: float):
+    """What look() comes back with, looking again while that is None, until the time `end`. What takes minutes to make is not
+    lost to a bad moment."""
+    stumbles = 0
     while time.monotonic() < end:
         try:
             got = look()
@@ -153,8 +158,12 @@ def _follow(look):
                 raise
         if got is not None:
             return got
-        time.sleep(POLL_S)
-    raise _Failed("slow")
+        time.sleep(poll_s)
+    raise Slow("slow")
+
+
+def _follow(look):
+    return follow(look, time.monotonic() + MAX_WAIT_S, POLL_S)
 
 
 def _fetch(target: minds.Target, path: str, timeout: int):

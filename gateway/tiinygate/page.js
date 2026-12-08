@@ -96,7 +96,7 @@ function draw() {
   if (editing === "new") add = form(fresh);
   else if (!state.problem) add = button("Add a command", () => edit("new"), { class: "main" });
   const none = state.commands.length || editing || state.problem ? null : el("p", { class: "soft" }, "You have no commands yet.");
-  const kids = [none, ...list, add, state.commands.length ? tryAll() : null].filter(Boolean);
+  const kids = [none, ...list, add, state.commands.length ? tryAll() : null, state.problem ? null : experiments()].filter(Boolean);
   app.replaceChildren(...kids);
 }
 
@@ -113,7 +113,7 @@ function card(c, i) {
   const when = "When a message " + c.rules.map(how).join(c.match === "all" ? ", and " : ", or ");
   const action = state.actions.find((a) => a.name === c.action);
   const doing = action
-    ? action.title + ": " + action.fields.map((f) => c.fields[f.key]).filter(Boolean).join(", ")
+    ? [action.title, action.fields.map((f) => c.fields[f.key]).filter(Boolean).join(", ")].filter(Boolean).join(": ")
     : "What this one did is no longer on this computer, so it can't run.";
   const named = (words) => ({ "aria-label": words + " " + c.name });
   let sure = false;
@@ -128,7 +128,7 @@ function card(c, i) {
     el("div", { class: "row top" }, el("h2", {}, c.name), el("label", { class: "tick" }, on, "On")),
     el("p", {}, when),
     el("p", {}, doing),
-    el("p", { class: "soft" }, (c.confirm ? "Asks first" : "Does not ask first") + " \u00b7 " + (c.who === "owner" ? "Owner phones only" : "Every paired phone")),
+    el("p", { class: "soft" }, (c.confirm ? "Asks first" : "Does not ask first") + " \u00b7 " + (c.who === "owner" ? "Owner phones only" : "Every paired phone") + (action && action.experimental ? " \u00b7 Experiment" : "")),
     el("div", { class: "row buttons" },
       button("Change", () => edit(c.id), named("Change")),
       button("Move up", () => change("/api/move", { id: c.id, by: -1 }), Object.assign({ disabled: i === 0 }, named("Move up"))),
@@ -160,7 +160,7 @@ function form(c) {
         ? el("input", { type: "text", value: now, maxLength: 2000, oninput: keep })
         : select([["", f.choices.length ? "Choose one" : "There are none yet"], ...f.choices.map((x) => [x, x])], now, { onchange: keep });
       return el("label", { class: "box" }, el("span", {}, f.label), box, f.help ? el("span", { class: "soft" }, f.help) : null);
-    }));
+    }), ...(action && action.experimental ? [el("p", { class: "soft" }, "An experiment. A phone can use it only with Experiments turned on, in the app\u2019s Settings.")] : []));
   }
 
   async function save() {
@@ -230,6 +230,13 @@ function tryBox(draft) {
 function tryAll() {
   return el("section", { class: "card" }, el("h2", {}, "Try it"),
     el("p", { class: "soft" }, "The first command in the list that fits is the one that runs."), tryBox(null).box);
+}
+
+function experiments() {
+  const on = el("input", { type: "checkbox", checked: state.experiments, onchange: () => change("/api/experiments", { on: on.checked }) });
+  return el("section", { class: "card" }, el("h2", {}, "Experiments"),
+    el("p", { class: "soft" }, "Running a skill, singing, and making videos are new, and may not always work. Each phone also has to turn them on for itself, in the app\u2019s Settings."),
+    el("label", { class: "tick" }, on, "Let phones use experiments"));
 }
 
 window.addEventListener("hashchange", () => { takeToken(); refresh(); });

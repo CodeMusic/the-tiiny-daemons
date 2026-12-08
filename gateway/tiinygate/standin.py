@@ -16,6 +16,8 @@ from urllib.parse import unquote
 KEY = "standin-key-not-real"
 VOICE = "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"  # the one the app looks for
 MUSIC = "ACE-Step/AceStep-XL-Turbo"  # and for songs
+VIDEO = "Pretend/Video"
+FILM = b"\0\0\0\x18ftypmp42pretend film"
 CONNECTOR_HOST = "connector.api.tiiny"
 
 MODEL = {"id": "Pretend/Model-1", "display_name": "Model-1", "type": "Image-Text-to-Text", "size": 1000,
@@ -178,6 +180,10 @@ class Standin(ThreadingHTTPServer):
         self.speech_quiet_s = 0.0  # silence before the audio
         self.speech_cut = False  # send some audio, then hang up on a promised length
         self.music = None  # bytes the music route returns; None: no music model is loaded (503)
+        self.video = None  # bytes of the video every request makes; None: no video model is loaded
+        self.video_id, self.video_state, self.video_looks = "video-1", "completed", 1  # as it ends, after so many looks
+        self.video_503, self.video_content, self.video_stumbles = False, None, []  # refuse to begin; a code instead of the file; codes instead of looks
+        self.video_looked = 0
         self.shelf = None  # a Shelf: models that come and go; None: always the same one
         self.loaded = [{"id": MODEL["id"], "supports_chat": True}]  # what /v1/models lists, when there is no shelf
         self.models_quiet_s = 0.0  # silence before that list
@@ -277,6 +283,8 @@ class _Handler(BaseHTTPRequestHandler):
         if self.headers.get("Authorization") != "Bearer " + srv.key:
             return self._reply(401, {"error": {"message": "bad key"}})
         path, host = self.path.replace("/api/v1/models/?including_downloading=true", "/api/v1/models/"), (self.headers.get("Host") or "").split(":")[0]
+        if path.startswith("/v1/videos"):
+            return self._videos(path, body)
         if srv.shelf:
             got = self._on_the_shelf(path)
             if got:
@@ -290,7 +298,8 @@ class _Handler(BaseHTTPRequestHandler):
                     "telegram": {"enabled": True, "running": True, "connected": True, "token": "SECRET-TOKEN-123"}},
                     "queues": {"inbound_events": 0}})
             if path == "/api/v1/models/":
-                return self._reply(200, {"object": "list", "data": [MODEL]})
+                return self._reply(200, {"object": "list", "data": [MODEL] + (
+                    [dict(MODEL, id=VIDEO, type="Text-to-Video")] if srv.video is not None else [])})
             if path == "/v1/models":
                 if not self._hold(srv.models_quiet_s):
                     return
@@ -336,6 +345,25 @@ class _Handler(BaseHTTPRequestHandler):
         self._reply(404, {"error": "no such thing"})
 
     do_GET = do_POST = do_DELETE = _handle
+
+    def _videos(self, path, body):  # as far as the Tiiny's documents go; the fields are guessed
+        srv = self.server
+        if self.command == "POST" and path == "/v1/videos":
+            if srv.video is None or srv.video_503:
+                return self._reply(503, {"error": {"message": "No suitable model is currently running.", "type": "service_unavailable"}})
+            srv.video_looked = 0
+            return self._reply(200, {"id": srv.video_id, "object": "video", "status": "queued", "progress": 0})
+        if self.command == "GET" and path == "/v1/videos/video-1":
+            if srv.video_stumbles:
+                return self._reply(srv.video_stumbles.pop(0), {})
+            srv.video_looked += 1
+            done = srv.video_looked >= srv.video_looks
+            return self._reply(200, {"id": "video-1", "status": srv.video_state if done else "in_progress", "progress": 100 if done else 40})
+        if self.command == "GET" and path == "/v1/videos/video-1/content":
+            if srv.video_content:
+                return self._reply(srv.video_content, {"error": "gone"})
+            return self._reply(200, raw=srv.video, ctype="video/mp4")
+        self._reply(404, {"error": "no such thing"})
 
     def _on_the_shelf(self, path):
         shelf = self.server.shelf

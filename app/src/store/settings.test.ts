@@ -16,7 +16,7 @@ describe('settings', () => {
       instructions: '', profile: { name: '', picture: '', about: '' },
       away: { home: true, world: false, phone: true },
       mind: { strength: 1, returnHours: 4, ruminate: true, maxRounds: 3, drift: true, driftHours: 6, driftMost: 4, driftAt: 8, driftDays: 3, driftEvery: 1 },
-      commandsOff: [],
+      commandsOff: [], experiments: false,
     });
   });
 
@@ -28,6 +28,7 @@ describe('settings', () => {
     s.daemon = 343;
     s.away.world = true;
     s.commandsOff = ['m1', 'phone:song'];
+    s.experiments = true;
     saveSettings(keep, s);
     expect(loadSettings(keep)).toEqual(s);
   });

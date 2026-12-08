@@ -6,6 +6,7 @@ import type { AskMind, Question } from '../minds/ask';
 import { Gateway, type Job, type SongRequest } from '../net/gateway';
 import { defaultSettings } from '../store/settings';
 import { asked, check, lyricsIn, type Makers, make, NoWords, plan, shape, songOf, verseOf } from './full';
+import { phrasesOf } from '../../vendor/companion/src/damagotchi/singabout';
 import { ownSong, secondsOf } from './own';
 
 const cub = daemonOf(1)!;
@@ -320,6 +321,15 @@ describe('make', () => {
 
   it('asks for no voice of its own where nothing has one', async () => {
     expect((await go(four, 'v', false)).sing).toBeUndefined();
+  });
+
+  it('sends the door its own notes, and the new words, a syllable to a note', async () => {
+    const { notes, sung } = (await go(phrasesOf(part).map((p) => 'la '.repeat(p.notes).trim()).join('\n'))).sing as { notes: [number, number][], sung: [string, number][] };
+    expect(notes).toEqual(part.notes.map(([pitch, beats]) => [pitch, beats]));
+    expect(sung).toEqual(part.notes.map((_, i) => ['la', i]));
+    const two = (await go('lala la')).sing as { sung: [string, number][] };
+    expect(two.sung.length).toBe(2);
+    expect(two.sung[1][1]).toBeGreaterThanOrEqual(2); // past both of the first word's
   });
 
   it('sends a verse to be sung too, when every word fits', async () => {

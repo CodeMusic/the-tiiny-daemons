@@ -424,7 +424,7 @@ class Found(unittest.TestCase):
     def test_the_three_that_come_with_it(self):
         with tempfile.TemporaryDirectory() as home:
             got = actions.load(home)
-        self.assertEqual(sorted(got.actions), ["open_app", "script", "web"])
+        self.assertEqual(sorted(got.actions), ["open_app", "script", "sing", "skill", "video", "web"])
         self.assertEqual(got.broken, [])
 
     def test_bad_files_are_named_and_skipped(self):

@@ -38,7 +38,9 @@ export type Job = {
   by: string | null, text: string | null, mime: string | null, error: string | null,
 };
 /** A command of the owner's, made on the home computer. What it does is known only there. */
-export type HomeCommand = When & { id: string, name: string, confirm: boolean };
+export type HomeCommand = When & { id: string, name: string, confirm: boolean,
+  /** The phone does this one: the daemon's song. */
+  does?: 'song' };
 
 /** How one thing is asked: how far it may go, how hard it is, and how to stop it. */
 export type Ask = { allow?: Allow, task?: Task, signal?: AbortSignal };
@@ -180,11 +182,11 @@ export class Gateway {
     return need<Job>(object(await this.#json('/jobs/song', { ...init, headers: { ...init.headers, ...asking(ask) } }, SONG_MS)));
   }
 
-  /** The commands this phone may use, in the owner's order. A gateway too old to have any has none. */
-  async commands(): Promise<HomeCommand[]> {
+  /** The commands this phone may use, in the owner's order; with `experiments`, those too. A gateway too old to have any has none. */
+  async commands(experiments = false): Promise<HomeCommand[]> {
     try {
-      return rows<HomeCommand>(object(await this.#json('/commands', {}, QUICK_MS))?.commands, 'id').filter(isCommand).map(
-        ({ id, name, match, rules, confirm }) => ({ id, name, match, rules, confirm: confirm !== false }),
+      return rows<HomeCommand>(object(await this.#json('/commands', { headers: trying(experiments) }, QUICK_MS))?.commands, 'id').filter(isCommand).map(
+        ({ id, name, match, rules, confirm, does }) => (does === 'song' ? { id, name, match, rules, confirm: true, does } : { id, name, match, rules, confirm: confirm !== false }),
       );
     } catch (e) {
       if (e instanceof GatewayError && e.status === 404) return [];
@@ -193,8 +195,9 @@ export class Gateway {
   }
 
   /** `text` is what a person typed, whole: the gateway checks for itself that it fits. */
-  async startCommand(id: string, text: string, daemon: string): Promise<Job> {
-    return need<Job>(object(await this.#json(`/commands/${encodeURIComponent(id)}/run`, post({ text, daemon }), QUICK_MS)));
+  async startCommand(id: string, text: string, daemon: string, experiments = false): Promise<Job> {
+    const init = post({ text, daemon });
+    return need<Job>(object(await this.#json(`/commands/${encodeURIComponent(id)}/run`, { ...init, headers: { ...init.headers, ...trying(experiments) } }, QUICK_MS)));
   }
 
   async job(id: string): Promise<Job> {
@@ -251,6 +254,8 @@ const asking = ({ allow, task }: Ask): Record<string, string> => ({
   ...(allow ? { 'X-Allow': allow } : {}),
   ...(task ? { 'X-Task': task } : {}),
 });
+
+const trying = (experiments: boolean): Record<string, string> => (experiments ? { 'X-Experiments': 'on' } : {});
 
 const modelPath = (id: string) => '/tiiny/models/' + id.split('/').map(encodeURIComponent).join('/');
 

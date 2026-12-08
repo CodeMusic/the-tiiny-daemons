@@ -70,6 +70,8 @@ class Gateway(ThreadingHTTPServer):
         self.jobs = jobs or Jobs()
         self.commands = commands  # None: this gateway has none
         self.actions = actions or actionsmod.Registry()
+        for action in self.actions.actions.values():
+            action.config = config
         self.health = minds.Health()
         self.loaded = minds.Loaded()
         self.first_byte_s = minds.FIRST_BYTE_S
@@ -394,14 +396,16 @@ class Handler(BaseHTTPRequestHandler):
         srv = self.server
         try:
             found = srv.commands.list() if srv.commands else []
+            experiments = self.headers.get("X-Experiments") == "on" and bool(srv.commands) and srv.commands.experiments()
         except commandsmod.Unreadable:
             return self._json(503, {"error": "the home computer can't read its commands"})
-        found = [c for c in found if c.on and c.action in srv.actions.actions]
+        does = srv.actions.actions
+        found = [c for c in found if c.on and c.action in does and (experiments or not does[c.action].experimental)]
         if route.args:
             return self._run_command(next((c for c in found if c.id == route.args[0]), None), body, phone)
         self._json(200, {"commands": [
             {"id": c.id, "name": c.name, "match": c.match, "rules": [{"test": r.test, "words": r.words} for r in c.rules],
-             "confirm": c.confirm} for c in found if commandsmod.may_use(c, phone.kind)]})
+             "confirm": c.confirm, **({"does": does[c.action].does} if does[c.action].does else {})} for c in found if commandsmod.may_use(c, phone.kind)]})
 
     def _run_command(self, command, body, phone):
         srv = self.server
@@ -424,7 +428,8 @@ class Handler(BaseHTTPRequestHandler):
 
         def work(report):
             try:
-                now = store.find(command.id)  # it may have waited, and the owner changed it, or cut off the phone, meanwhile
+                allowed = not action.experimental or store.experiments()
+                now = store.find(command.id) if allowed else None  # it may have waited, and the owner changed it, or cut off the phone, meanwhile
             except commandsmod.Unreadable:
                 now = None
             if now != command:
@@ -442,7 +447,7 @@ class Handler(BaseHTTPRequestHandler):
             return result
 
         try:
-            ident = srv.jobs.start("command", work, phone.key_hash)
+            ident = srv.jobs.start(action.queue, work, phone.key_hash)
         except Busy:
             return self._json(429, {"error": "commands are waiting already; try again soon"}, [("Retry-After", "30")])
         self._note = "job"

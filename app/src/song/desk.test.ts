@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { Desk } from './desk';
-import { PHONE_COMMANDS, sendTyped, type Choice, type Typed } from '../commands/run';
+import { PHONE_COMMANDS, sendTyped, type Choice, type Command, type Typed } from '../commands/run';
 import { daemonOf } from '../daemons/catalog';
 import { plan, type Plan } from './full';
 import { songAsk } from './asking';
@@ -191,6 +191,16 @@ describe('what was typed, all the way to the words shown', () => {
 
   it.each([`My lyrics:\n${three}`, `Make a song about rain\n${three}`, `Sing this:\n${three}`])('no word is lost, and none is added: %j', async (words) => {
     expect(await type(words)).toEqual({ sent: true, did: [`words ${three}`, `made ${three} for ${words}`] });
+  });
+  it("is settled on just so for a command of the home computer's that is for a song", async () => {
+    const asked: unknown[] = [];
+    const { ask, begin } = songAsk(async () => 'run', async (what) => { asked.push(what); return () => asked.push('begun'); });
+    const serenade = { id: 'h1', name: 'Serenade', match: 'any' as const, rules: [{ test: 'starts' as const, words: 'serenade' }], confirm: true };
+    const go = (command: Command) => sendTyped('serenade me' as Typed, { commands: [command], fresh: async () => [command], gate: { busy: false }, ask, chat: () => {}, run: () => begin()?.(1, 'x') });
+    await go(serenade);
+    expect(asked).toEqual([]);
+    await go({ ...serenade, does: 'song' });
+    expect(asked).toEqual([{ text: 'serenade me' }, 'begun']);
   });
   it('thought better of makes nothing', async () => {
     expect(await type(`My lyrics:\n${three}`, 'run', false)).toEqual({ sent: false, did: [`words ${three}`] });

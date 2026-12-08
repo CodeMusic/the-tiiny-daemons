@@ -15,6 +15,8 @@ export type Settings = {
   mind: MindConfig;
   /** The ids of the commands that are off for this phone. */
   commandsOff: string[];
+  /** Whether what is still being tried out may be used. */
+  experiments: boolean;
 };
 
 /** Some of them anew; or a function, given those kept now, that says which. */
@@ -36,6 +38,7 @@ export const defaultSettings = (): Settings => ({
   away: { home: true, world: false, phone: true },
   mind: { ...DEFAULT_MIND },
   commandsOff: [],
+  experiments: false,
 });
 
 export function loadSettings(keep: Keep): Settings {

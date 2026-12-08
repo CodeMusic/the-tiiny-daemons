@@ -36,7 +36,7 @@ const FRESH_MS = 4000;
 
 /** The commands to look through: the home computer's (null: not known), then the phone's, less those off for this phone. `daemon`: one is being talked with. */
 export const usable = (home: HomeCommand[] | null, off: string[], phone: PhoneCommand[] = PHONE_COMMANDS, daemon = true): Command[] =>
-  [...(home ?? []), ...phone.filter((c) => daemon || !c.daemon)].filter((c) => !off.includes(c.id));
+  [...(home ?? []).filter((c) => daemon || !c.does), ...phone.filter((c) => daemon || !c.daemon)].filter((c) => !off.includes(c.id));
 
 export type Choice = 'run' | 'chat' | 'cancel';
 type How = {
@@ -69,6 +69,9 @@ export async function sendTyped(said: Typed, { commands, fresh, freshMs = FRESH_
 
 const onPhone = (command: Command): command is PhoneCommand => 'run' in command;
 
+/** Whether it is for a song, which is settled on first (song/asking.ts). */
+export const forSong = (command: Command): boolean => (onPhone(command) ? command.id === SONG_COMMAND.id : command.does === 'song');
+
 const fitting = (commands: Command[], said: Typed): Command | undefined =>
   first(commands.filter((c) => onPhone(c) || said.length <= MOST), said)?.command;
 
@@ -78,13 +81,14 @@ export function left(draft: string, sent: Typed): string {
   return now.startsWith(sent) ? now.slice(sent.length).trimStart() : draft;
 }
 
-type Where = { thread: number, daemon: string, gateway: Gateway, runs: Runs, song?: () => void };
+type Where = { thread: number, daemon: string, gateway: Gateway, runs: Runs, song?: () => void, experiments?: boolean };
 
 /** Runs it, in a bubble that follows its job. `daemon` is who is being talked with, or "". */
-export function runCommand(command: Command, text: Typed, { thread, daemon, gateway, runs, song }: Where): void {
+export function runCommand(command: Command, text: Typed, { thread, daemon, gateway, runs, song, experiments }: Where): void {
   const rest = fits(command, text);
   if (rest === null) return;
   const job = (start: () => Promise<Job>) => runs.begin(thread, text, command.name, start);
   if (onPhone(command)) command.run(rest, { text, thread, daemon, gateway, job, song });
-  else job(() => gateway.startCommand(command.id, text, daemon));
+  else if (command.does === 'song') song?.();
+  else job(() => gateway.startCommand(command.id, text, daemon, experiments));
 }

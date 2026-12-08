@@ -130,6 +130,12 @@ describe('the commands there are', () => {
     expect(usable([mine], ['phone:song'], [built])).toEqual([mine]);
   });
 
+  it('have none for a song, with no daemon to sing it', () => {
+    const sing: HomeCommand = { ...mine, does: 'song' };
+    expect(usable([sing, mine], [], [], false)).toEqual([mine]);
+    expect(usable([sing, mine], [], [], true)).toEqual([sing, mine]);
+  });
+
   it('with no home computer, are the phone\'s', () => {
     expect(usable(null, [], [built])).toEqual([built]);
   });
@@ -177,7 +183,16 @@ describe('runCommand', () => {
     const { asked, begun, ctx } = context();
     runCommand(home('m1', 'movie night'), typed('movie night please'), ctx);
     expect(begun).toEqual([[3, 'movie night please', 'm1']]);
-    expect(asked).toEqual([['m1', 'movie night please', 'Pip']]);
+    expect(asked).toEqual([['m1', 'movie night please', 'Pip', undefined]]);
+    runCommand(home('m1', 'movie night'), typed('movie night'), { ...ctx, experiments: true });
+    expect(asked[1]).toEqual(['m1', 'movie night', 'Pip', true]);
+  });
+
+  it("begins a song for one of the home computer's that is for that, and asks it for nothing", () => {
+    const { asked, begun, ctx } = context();
+    let songs = 0;
+    runCommand({ ...home('s1', 'serenade'), does: 'song' }, typed('serenade me'), { ...ctx, song: () => { songs++; } });
+    expect([songs, asked, begun]).toEqual([1, [], []]);
   });
 
   it("does the phone's own with the rest", () => {

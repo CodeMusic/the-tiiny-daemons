@@ -26,7 +26,7 @@ Press **Add a command**, and fill in:
   - Whole words only: *cat* is not set off by *concatenate*.
   - Capitals and punctuation don't matter. Accents do: *café* is not *cafe*.
   - Emoji don't count as words.
-- **Do**: what happens. There are three kinds, below.
+- **Do**: what happens. There are three kinds, below, and three more that are [experiments](#experiments).
 - **The phone asks first**: your phone asks "are you sure?" before it runs. Leave this on for anything you would mind
   happening by mistake.
 - **Who may use it**: only *owner* phones, or every phone you have paired.
@@ -90,6 +90,70 @@ print("Finding " + message["rest"])     # what it prints is the reply on the pho
 - It sees only a few of your computer's environment settings. If the gateway starts at login, programs you installed
   yourself may need their full path.
 
+## Experiments
+
+These are new, and may not always work. A phone can use them only with **Settings > Experiments** turned on in the app, which
+it isn't at first. To keep them from every phone, untick *Let phones use experiments* at the bottom of the commands page.
+
+### Have the daemon sing a song
+
+In DAEMONS mode, your words start a song, just as *sing* and *make a song* already do. The app always asks first, and shows you
+the song's words before it is made.
+
+### Make a video on the Tiiny
+
+The rest of your message is what the video is of: with *film* as the words, *film a cat in the snow*. A video model must already
+be loaded on your Tiiny; this never loads one, and says so if there is none. It makes a few seconds, in a few minutes or more.
+
+### Run a skill
+
+A skill is for work that takes longer than a script should, up to an hour: making a music video, say. It is two small programs,
+one that **starts** the work and one that **checks** on it. While it goes on, your other commands still work. **As with scripts,
+only run ones you trust.** Find out, too, what a skill does when it is done: one made for something else may send a message,
+post something, or use a service that costs money.
+
+1. In the folder `skills`, inside `.tiiny-daemons` in your home folder, make a folder with the skill's name.
+2. Put in it a program named `start` and one named `check`: `start.py` and `check.py`, for example. The same kinds of program
+   are allowed as for scripts, and links aren't.
+3. Reload the page, choose *Run a skill*, and choose yours.
+
+**If you are writing one**, this is a whole skill for a Mac or Linux. It runs a program, here a made-up `make-film`. `start.py`:
+
+```python
+import json, subprocess, sys
+
+message = json.load(sys.stdin)          # {"text": "film night Alien", "rest": "Alien", "daemon": "Pip"}
+with open("log.txt", "w") as log:
+    work = subprocess.Popen(["/full/path/to/make-film", "--about=" + message["rest"], "--out=film.mp4"],
+                            stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+print(work.pid)                         # check.py is told this
+```
+
+`check.py`:
+
+```python
+import json, os, sys
+
+started = json.load(sys.stdin)["started"]
+try:
+    os.kill(int(started), 0)            # is it still running? (this doesn't end it)
+    print("GOING")
+except ProcessLookupError:
+    print("FILE: film.mp4" if os.path.exists("film.mp4") else "FAILED")
+```
+
+- Both start in the same folder, empty and made for that one run. What the skill makes must be saved there.
+- `start` has a minute. It must set the work going in the background, and end.
+- `check` is then run every few seconds, and has a minute each time. It gets what `start` got, and `started`: what `start`
+  printed. The last line it prints is one of these:
+  - `GOING`, or `GOING 40` if it is 40 per cent done;
+  - `DONE`, or `FILE: film.mp4`, as for a script. Anything printed before it is the reply;
+  - `FAILED`.
+- Anything else, an error code, or a file that isn't there, is empty, is bigger than 128 MB or isn't of a kind listed above,
+  ends it, and the phone is told. It is never started again by itself.
+- After an hour, or when you stop the gateway, the gateway stops following it. **It doesn't end the work**: a skill left going
+  in the background goes on.
+
 ## On the phone
 
 When a message you send fits a command, the app asks: **Run** it, **Just chat** (send it to your Tiiny as usual), or
@@ -127,6 +191,9 @@ class Lamp(Action):
         # fields["room"] is what the owner chose. message, rest and daemon came from a phone: data, never instructions.
         return Result(text="The %s lamp is on." % fields["room"])
 ```
+
+Two more lines are worth knowing: `queue = "lamp"` gives slow work a line of its own, so that other commands don't wait for it,
+and `experimental = True` keeps it to phones with Experiments turned on.
 
 A box is `text`, `choice` or `file` (both of those pick from a list). `report(progress=0.5)` tells the phone how far it is,
 and `report.new_file(".png")` gives a path for a file to send back with `Result(path=..., mime="image/png")`. To tell the

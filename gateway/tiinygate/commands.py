@@ -199,33 +199,43 @@ class Commands:
         self.path = path
         self._lock = fsutil.FileLock(path)
 
-    def _load(self) -> List[Command]:
+    def _load(self) -> Tuple[List[Command], bool]:
+        """The commands, and whether experiments are allowed."""
         try:
             text = fsutil.read_text(self.path)
             if text is None:
-                return []
-            kept = json.loads(text)["commands"]
-            if not isinstance(kept, list):
+                return [], True
+            data = json.loads(text)
+            kept, experiments = data["commands"], data.get("experiments", True)
+            if not isinstance(kept, list) or not isinstance(experiments, bool):
                 raise ValueError
             found = [parse(d) for d in kept]
         except (OSError, ValueError, KeyError, TypeError, RecursionError):
             raise Unreadable(self.path) from None
         if len({c.id for c in found}) != len(found):
             raise Unreadable(self.path)
-        return found
+        return found, experiments
 
     def list(self) -> List[Command]:
         with self._lock.held():
-            return self._load()
+            return self._load()[0]
+
+    def experiments(self) -> bool:
+        """Whether phones may use experiments, if they like."""
+        with self._lock.held():
+            return self._load()[1]
+
+    def set_experiments(self, on: bool) -> None:
+        self._change(lambda found: None, on)
 
     def find(self, ident: str) -> Optional[Command]:
         return next((c for c in self.list() if c.id == ident), None)
 
-    def _change(self, do: Callable) -> None:
+    def _change(self, do: Callable, experiments: Optional[bool] = None) -> None:
         with self._lock.held():
-            found = self._load()  # raises before anything is written, if the file can't be read
+            found, allowed = self._load()  # raises before anything is written, if the file can't be read
             do(found)
-            data = {"commands": [asdict(c) for c in found]}
+            data = {"commands": [asdict(c) for c in found], "experiments": allowed if experiments is None else experiments}
             fsutil.write_private(self.path, json.dumps(data, indent=2) + "\n")
 
     @staticmethod

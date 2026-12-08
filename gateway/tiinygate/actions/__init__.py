@@ -46,6 +46,10 @@ class Action:
     title = ""  # what the page calls it
     fields: Sequence[Field] = ()
     home = ""  # the settings folder
+    config = None  # the gateway's own settings (config.py), once it is running
+    queue = "command"  # one at a time of each queue; give slow work a queue of its own, so that nothing else waits for it
+    experimental = False  # only for phones with Experiments turned on
+    does = ""  # "song": the phone does this one itself (sing.py)
 
     def run(self, fields, message, rest, daemon, report):
         """Do it, and return a Result (jobs.py). fields: what the owner put in the boxes. message: what the person typed;
@@ -85,7 +89,8 @@ class Registry:
 
 
 def _describe(a: Action) -> dict:
-    return {"name": a.name, "title": a.title, "fields": [dict(asdict(f), choices=list(f.choices)) for f in a.fields]}
+    return {"name": a.name, "title": a.title, "experimental": a.experimental,
+            "fields": [dict(asdict(f), choices=list(f.choices)) for f in a.fields]}
 
 
 def _usable(a: Action) -> None:

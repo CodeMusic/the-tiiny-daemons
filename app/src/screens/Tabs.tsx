@@ -30,7 +30,7 @@ export function Tabs({ gateway, settings, onChange, onPairAgain }: Props) {
   const { bottom } = useSafeAreaInsets();
 
   const home = useHome(gateway, tab);
-  const commands = useCommands(gateway, home.status);
+  const commands = useCommands(gateway, home.status, settings.experiments);
   useRetelling(gateway, settings);
   const kind = home.status?.kind ?? settings.kind;
   useEffect(() => { if (kind !== settings.kind) onChange({ kind }); }, [kind]);

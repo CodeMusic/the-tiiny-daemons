@@ -296,6 +296,10 @@ def run_gateway(cfg: Config, phones: Phones, jobs: Jobs, ctx: Context, lines: Li
                 pass
     finally:
         gate.server_close()
+    left = jobs.unfinished()
+    if left:
+        ctx.out("%s still being made for a phone. I no longer follow %s, and the phone will say so when it next looks."
+                % (("One thing was", "it") if left == 1 else ("%d things were" % left, "them")))
     ctx.out("Stopped.")
     return 0
 
@@ -315,7 +319,8 @@ def cmd_serve(args, ctx: Context) -> int:
     else:
         lines.append("Heads up: the Tiiny did not answer just now. %s" % say_tiiny_problem(kind, cfg.tiiny_url, extra))
         lines.append("The gateway starts anyway and tries the Tiiny again for each message.")
-    fsutil.ensure_dir(os.path.join(home, "scripts"))
+    for folder in ("scripts", "skills"):
+        fsutil.ensure_dir(os.path.join(home, folder))
     return run_gateway(cfg, phones, Jobs(os.path.join(home, "jobs")), ctx, lines, home,
                        ctx.page_port if args.page_port is None else args.page_port)
 

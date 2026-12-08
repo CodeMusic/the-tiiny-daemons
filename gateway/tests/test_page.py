@@ -27,7 +27,7 @@ class Safety(CommandsHome):
         for path in ("/", "/page.js", "/page.css", "/api/state", "/alive"):
             status, _, data = self.raw(self.gate_port, "GET", path, headers={"Authorization": "Bearer " + self.owner, "X-Page-Token": self.page.token})
             self.assertEqual(status, 404, path)
-        for path in ("/api/save", "/api/delete", "/api/on", "/api/move", "/api/try"):
+        for path in ("/api/save", "/api/delete", "/api/on", "/api/move", "/api/try", "/api/experiments"):
             self.assertEqual(self.raw(self.gate_port, "POST", path, {}, {"Authorization": "Bearer " + self.owner, "X-Page-Token": self.page.token})[0], 404)
         for path in ("/health", "/status", "/commands"):  # nor the gateway on the page's
             self.assertEqual(self.raw(self.page_port, "GET", path, headers={"Authorization": "Bearer " + self.owner})[0], 404)
@@ -62,7 +62,7 @@ class Safety(CommandsHome):
         self.assertEqual(self.on_page("POST", "/api/save", good)[0], 200)
 
     def test_every_request_that_changes_something_needs_all_three(self):
-        for path in ("/api/save", "/api/delete", "/api/on", "/api/move", "/api/try"):
+        for path in ("/api/save", "/api/delete", "/api/on", "/api/move", "/api/try", "/api/experiments"):
             self.assertEqual(self.on_page("POST", path, {}, Host="evil.example")[0], 403)
             self.assertEqual(self.on_page("POST", path, {}, Origin="http://evil.example")[0], 403)
             self.assertEqual(self.on_page("POST", path, {}, X_Page_Token="wrong")[0], 401)
@@ -108,7 +108,7 @@ class Safety(CommandsHome):
         self.assertGreaterEqual(len(self.page.token), 40)
 
     def test_bad_bodies(self):
-        for path in ("/api/save", "/api/delete", "/api/on", "/api/move", "/api/try"):
+        for path in ("/api/save", "/api/delete", "/api/on", "/api/move", "/api/try", "/api/experiments"):
             for body in (b"", b"no", b"[]", b"5", b"[" * 60000, b"{}", {"id": 5}, {"id": ["x"], "on": 1, "by": "x", "text": 5}):
                 self.assertIn(self.on_page("POST", path, body)[0], (400, 404), (path, body[:9] if isinstance(body, bytes) else body))
             self.assertEqual(self.on_page("POST", path, Content_Length="100000")[0], 413)
@@ -219,7 +219,7 @@ class NewAction(CommandsHome):
     def test_a_new_action_file_appears_on_the_page(self):
         got = self.state()
         lamp = [a for a in got["actions"] if a["name"] == "lamp"]
-        self.assertEqual(lamp, [{"name": "lamp", "title": "Turn on a lamp <b>", "fields": [
+        self.assertEqual(lamp, [{"name": "lamp", "title": "Turn on a lamp <b>", "experimental": False, "fields": [
             {"key": "room", "label": "Which room?", "kind": "choice", "choices": ["Kitchen", "Hall"], "help": "", "optional": False}]}])
         self.assertEqual(sorted(b["file"] for b in got["broken"]), ["broken.py", "fickle.py"])
         c = self.add("light", action="lamp", fields={"room": "Hall"})

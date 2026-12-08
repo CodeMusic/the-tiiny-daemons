@@ -44,12 +44,7 @@ class RunScript(Action):
 
     def scripts(self):
         """The names that may be run: plain files straight in the folder, never a link or anything below it."""
-        try:
-            with os.scandir(self.folder) as found:
-                return sorted(e.name for e in found if not e.name.startswith(".") and e.is_file(follow_symlinks=False)
-                              and _runnable(e.path))
-        except OSError:
-            return []
+        return [f for f in plain_files(self.folder) if runnable(os.path.join(self.folder, f))]
 
     def check(self, fields):
         out = super().check(fields)
@@ -80,15 +75,24 @@ class RunScript(Action):
         with tempfile.TemporaryFile() as into, tempfile.TemporaryFile() as out:
             into.write(told.encode("ascii"))
             into.seek(0)
-            code = _run(os.path.join(self.folder, name), report.folder, into, out, limit_s)
+            code = run_program(os.path.join(self.folder, name), report.folder, into, out, limit_s, "the script")
             out.seek(0)
             said = out.read(MAX_OUTPUT).decode("utf-8", "replace").strip()
         if code != 0:
             raise JobError("the script stopped with a problem (code %s)" % code)
-        return _result(said, report.folder)
+        return result_of(said, report.folder, "the script")
 
 
-def _runnable(path: str) -> bool:
+def plain_files(folder: str):
+    """The names of the files straight in a folder, less hidden ones and links."""
+    try:
+        with os.scandir(folder) as found:
+            return sorted(e.name for e in found if not e.name.startswith(".") and e.is_file(follow_symlinks=False))
+    except OSError:
+        return []
+
+
+def runnable(path: str) -> bool:
     ext = os.path.splitext(path)[1].lower()
     if WINDOWS:  # a .bat or .cmd always goes through the command shell, and .ps1 through another: refused
         return ext in (".py", ".exe")
@@ -108,22 +112,22 @@ def _argv(path: str):
     return [path]
 
 
-def _start(path: str, folder: str, into, out) -> subprocess.Popen:
+def _start(path: str, folder: str, into, out, who: str) -> subprocess.Popen:
     how = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if os.name == "nt" else {"start_new_session": True}
     try:
         return subprocess.Popen(_argv(path), cwd=folder, env=dict(clean_env(), PYTHONUTF8="1"), shell=False,
                                 stdin=into, stdout=out, stderr=subprocess.DEVNULL, **how)
     except OSError:
-        raise JobError("the script could not be started") from None
+        raise JobError(who + " could not be started") from None
 
 
-def _run(path: str, folder: str, into, out, limit_s: float) -> int:
-    """Run it to its end, or to ours: from the moment it starts it is in _running, and it is never left."""
+def run_program(path: str, folder: str, into, out, limit_s: float, who: str) -> int:
+    """Run it, with no shell, to its end, or to ours: from the moment it starts it is in _running, and it is never left."""
     end = time.monotonic() + limit_s
     with _starting:
         if _stopping.is_set():
             raise JobError("the gateway is stopping")
-        proc = _start(path, folder, into, out)
+        proc = _start(path, folder, into, out, who)
         _running.add(proc)
     try:
         while True:
@@ -132,9 +136,9 @@ def _run(path: str, folder: str, into, out, limit_s: float) -> int:
             except subprocess.TimeoutExpired:
                 pass
             if time.monotonic() >= end:
-                raise JobError("the script took too long, so it was stopped")
+                raise JobError(who + " took too long, so it was stopped")
             if os.fstat(out.fileno()).st_size > MAX_OUTPUT:
-                raise JobError("the script printed too much, so it was stopped")
+                raise JobError(who + " printed too much, so it was stopped")
     finally:
         if proc.returncode is None:
             _end(proc)
@@ -169,7 +173,7 @@ def _end_all() -> None:  # the gateway is stopping: no script is left with nobod
         _end(proc)
 
 
-def _result(said: str, folder: str) -> Result:
+def result_of(said: str, folder: str, who: str) -> Result:
     lines = said.splitlines()
     if not lines or not lines[-1].startswith("FILE:"):
         return Result(text=said or "Done.")
@@ -177,9 +181,11 @@ def _result(said: str, folder: str) -> Result:
     mime = MEDIA.get(os.path.splitext(name)[1].lower())
     path = os.path.join(folder, name)
     if not name or name != os.path.basename(name) or os.path.islink(path) or not os.path.isfile(path):
-        raise JobError("the script named a file it did not make in its own folder")
+        raise JobError(who + " named a file it did not make in its own folder")
     if mime is None:
-        raise JobError("the script made a kind of file the app can't show")
+        raise JobError(who + " made a kind of file the app can't show")
     if os.path.getsize(path) > MAX_FILE:
-        raise JobError("the file the script made is too big")
+        raise JobError("the file %s made is too big" % who)
+    if not os.path.getsize(path):
+        raise JobError("the file %s made is empty" % who)
     return Result(text="\n".join(lines[:-1]).strip(), path=path, mime=mime)

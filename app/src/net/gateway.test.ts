@@ -309,6 +309,24 @@ describe('commands', () => {
     expect((await new Gateway(url, 'k').commands()).map((c) => c.confirm)).toEqual([true, true, true, true]);
   });
 
+  it('that are experiments are asked for only when they are on', async () => {
+    replies['GET /commands'] = json(200, { commands: [] });
+    replies['POST /commands/m1/run'] = json(202, { id: 'j1', state: 'making' });
+    const g = new Gateway(url, 'k');
+    await g.commands();
+    await g.commands(false);
+    await g.startCommand('m1', 'x', '', false);
+    expect(seen.map((s) => s.headers['x-experiments'])).toEqual([undefined, undefined, undefined]);
+    await g.commands(true);
+    await g.startCommand('m1', 'x', '', true);
+    expect(seen.slice(3).map((s) => s.headers['x-experiments'])).toEqual(['on', 'on']);
+  });
+
+  it('that are for a song say so, and always ask', async () => {
+    replies['GET /commands'] = json(200, { commands: [{ ...COMMAND, does: 'song' }, { ...COMMAND, does: 'a dance' }] });
+    expect(await new Gateway(url, 'k').commands()).toEqual([{ ...COMMAND, does: 'song', confirm: true }, COMMAND]);
+  });
+
   it('are none on a gateway too old to have them; any other trouble is trouble', async () => {
     expect(await new Gateway(url, 'k').commands()).toEqual([]);
     replies['GET /commands'] = json(503, { error: "the home computer can't read its commands" });

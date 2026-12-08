@@ -1,5 +1,5 @@
 // A song asked for in the box: asked about like any command, then settled on, before anything is kept or made.
-import { SONG_COMMAND, type Choice, type Command, type Typed } from '../commands/run';
+import { forSong, type Choice, type Command, type Typed } from '../commands/run';
 
 /** Begins a song in this conversation, asked for in these words. */
 export type BeginSong = (thread: number, words: string) => void;
@@ -12,7 +12,7 @@ export function songAsk(askFirst: (command: Command, said: Typed) => Promise<Cho
   return {
     ask: async (command: Command, said: Typed): Promise<Choice> => {
       const choice = await askFirst(command, said);
-      if (choice !== 'run' || command.id !== SONG_COMMAND.id) return choice;
+      if (choice !== 'run' || !forSong(command)) return choice;
       settled = await settle?.({ text: said }) ?? null;
       return settled ? 'run' : 'cancel';
     },
