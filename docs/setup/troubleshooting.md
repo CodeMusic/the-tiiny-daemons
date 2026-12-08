@@ -37,8 +37,10 @@ Plain `http` is accepted only for an address at home, never for the public one.
 | `The gateway isn't set up yet.` | Run `python3 -m tiinygate setup`. |
 | `Nothing answered at ...` | Check the Tiiny's address and that both machines are on the same network. |
 | `The Tiiny did not accept that key.` | Copy the key again from TiinyOS > Settings > API Key. |
-| `Port 4710 is already in use` | Another gateway is already running (look for another terminal window), or something else uses the port. `serve --port 4711` picks another, and the tunnel must point at it. |
+| `Port 4710 is already in use` | Another gateway is already running (look for another terminal window), or something else uses the port. `serve --port 4712` picks another, and the tunnel must point at it. |
 | `... can't be read` | The settings or phones file is damaged. Run `setup` again; for `phones.json`, delete it and pair again. |
+| `The commands page could not start` | Something else uses port 4711. Everything but the page works. To have the page too, stop the gateway and start it with `serve --page-port 4713`. |
+| `The commands page isn't running` | Start the gateway (`python3 -m tiinygate serve`), leave its window open, and run `settings` again. |
 | `That command did not work` (start at login) | Run the command it printed yourself, and read what it says. |
 
 ## Still stuck?

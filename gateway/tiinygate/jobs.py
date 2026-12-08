@@ -128,15 +128,13 @@ class Jobs:
             with self._lock:
                 job.text, job.mime, job.path = result.text, result.mime, result.path
                 job.by = result.by or job.by
-                job.progress, job.state = 1.0, "done"
+                job.progress, job.state, job.finished_at = 1.0, "done", self.now()  # together: one seen finished has its time
         except BaseException as e:  # only a JobError's words are shown: anything else may hold a key or someone's words
             with self._lock:
                 job.error = str(e) if isinstance(e, JobError) else "the job failed"
-                job.state = "failed"
+                job.state, job.finished_at = "failed", self.now()
             shutil.rmtree(job.folder, ignore_errors=True)
         finally:
-            with self._lock:
-                job.finished_at = self.now()
             self.sweep()
 
     # ---- asking ----

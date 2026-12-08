@@ -1,0 +1,37 @@
+:root { color-scheme: light dark; --ink: #1c2430; --soft: #586273; --line: #d5dae2; --card: #fff; --ground: #f3f5f8; --do: #2456c7; --on-do: #fff; --bad: #a3201d; --good: #1c6b3a; }
+@media (prefers-color-scheme: dark) {
+  :root { --ink: #e8ecf2; --soft: #a3adbd; --line: #3a4352; --card: #1f2630; --ground: #151a21; --do: #8fb2ff; --on-do: #10182a; --bad: #ff9d98; --good: #86d9a4; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 17px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 46rem; margin: 0 auto; padding: 2rem 1rem 5rem; }
+h1 { margin: 0; font-size: 2rem; }
+h2 { margin: 0; font-size: 1.15rem; overflow-wrap: anywhere; }
+.lead { margin: .3rem 0 1.5rem; color: var(--soft); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 1rem 1.1rem; margin: 0 0 1rem; }
+.card.off h2, .card.off p { opacity: .6; }
+.card p { margin: .3rem 0; overflow-wrap: anywhere; }
+.soft { color: var(--soft); font-size: .92rem; }
+.row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.top { justify-content: space-between; flex-wrap: nowrap; align-items: start; }
+.buttons { margin-top: .7rem; }
+button, select, input[type=text] { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: .4rem .7rem; }
+button { cursor: pointer; }
+#app > button { margin: 0 0 1rem; }
+button:disabled { opacity: .4; cursor: default; }
+button.main { background: var(--do); border-color: var(--do); color: var(--on-do); font-weight: 600; }
+button.danger { color: var(--bad); }
+:focus-visible { outline: 3px solid var(--do); outline-offset: 2px; }
+input[type=checkbox] { width: 1.15rem; height: 1.15rem; margin: 0; }
+label.tick { display: inline-flex; gap: .5rem; align-items: center; white-space: nowrap; }
+.part { border-top: 1px solid var(--line); margin-top: 1rem; padding-top: .9rem; }
+.part > h3 { margin: 0 0 .5rem; font-size: 1rem; }
+.box { display: block; margin: .6rem 0; }
+.box > span { display: block; margin-bottom: .2rem; }
+.box > input, .box > select { width: 100%; }
+.rule { margin: .5rem 0; flex-wrap: nowrap; }
+.rule > input { flex: 1 1 auto; min-width: 5rem; }
+.bad { color: var(--bad); }
+.good { color: var(--good); }
+#notice > p { border: 1px solid var(--bad); border-radius: 12px; padding: .8rem 1.1rem; margin: 0 0 1rem; background: var(--card); overflow-wrap: anywhere; }
+@media (max-width: 34rem) { .rule { flex-wrap: wrap; } }

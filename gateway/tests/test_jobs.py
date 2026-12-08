@@ -344,10 +344,6 @@ class Songs(harness.Home):
         codes = [self.song()[0] for _ in range(4)]
         self.assertEqual(codes, [202, 202, 429, 429])
 
-    def test_the_commands_are_not_built_yet(self):
-        for method, path in [("GET", "/commands"), ("POST", "/commands/c1/run")]:
-            self.assertEqual(self.ask(method, path, b"{}" if method == "POST" else None)[0], 501, path)
-
     def test_the_log_holds_no_words_or_keys_for_a_song(self):
         self.tiiny.music = b"RIFF-tiiny-song"
         self.finish(self.song(lyrics="purple-zebra-secret-words"))

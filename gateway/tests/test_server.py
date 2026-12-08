@@ -210,10 +210,10 @@ class Tiiny(Door):
         self.tiiny.stop()
         self.assertIs(self.jcall("GET", "/status", key=self.chat_key)[1]["tiiny"], False)
 
-    def test_later_routes_answer_501(self):
-        for method, path in [("GET", "/commands"), ("POST", "/commands/c1/run")]:
-            self.assertEqual(self.call(method, path, b"{}" if method == "POST" else None, key=self.chat_key)[0], 501, path)
-            self.assertEqual(self.call(method, path, b"{}" if method == "POST" else None)[0], 401, path)
+    def test_a_gateway_with_no_commands(self):  # as `demo` runs: they have tests of their own in test_commands.py
+        self.assertEqual(self.jcall("GET", "/commands", key=self.chat_key), (200, {"commands": []}))
+        self.assertEqual(self.call("POST", "/commands/c1/run", {"text": "go"}, key=self.owner_key)[0], 404)
+        self.assertEqual(self.call("POST", "/commands/c1/run", {"text": "go"})[0], 401)
 
 
 class Chat(Door):

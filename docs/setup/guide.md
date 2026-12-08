@@ -177,6 +177,17 @@ The tool prints the command with the real path filled in; copy that one.
 The same goes for your tunnel: Tailscale and Cloudflare each have their own way to stay on after a restart, in
 [tunnels.md](tunnels.md).
 
+## 8. Commands (optional)
+
+You can have your computer do something when you type certain words on your phone: run a script, open an application, call
+a web address. You make these on a page on the home computer:
+
+```
+python3 -m tiinygate settings
+```
+
+**[commands.md](commands.md)** shows how.
+
 ## A lost or replaced phone
 
 **Home computer:**
@@ -243,6 +254,8 @@ Plainly, so you can decide:
   Tiiny, change its Wi-Fi, reach its accounts or passwords, or anything not on the list.
 - **Pairing needs a code from your screen.** Codes are 8 characters, last 10 minutes and work once. Ten wrong tries in ten
   minutes blocks pairing for ten minutes for everyone, so guessing does not get far.
+- **Commands can only be made at the home computer.** If you make any, a phone can ask for them, and nothing more: it can
+  not make or change one, or choose what a command runs. See [commands.md](commands.md).
 - **Your Tiiny's key stays on the home computer.** Phones never see it. They hold keys of their own, which you can
   cancel one by one.
 - **Your words are not kept by the gateway.** It writes one short line per request (what was asked for and how it

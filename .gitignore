@@ -10,3 +10,5 @@ __pycache__/
 .superpowers/
 config.json
 phones.json
+commands.json
+page.json

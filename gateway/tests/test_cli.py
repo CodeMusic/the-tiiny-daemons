@@ -12,6 +12,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import support  # noqa: F401
+from commands_home import wait_until
 from tiinygate import cli, config, standin
 
 REAL_DEFAULT = cli.LOCAL_CLOUD  # read before any test can change it
@@ -38,6 +39,9 @@ class FakeCtx(cli.Context):
         self.log = lambda line: None
         self.local_cloud = free_url()  # never the real 4000 unless a test says so
         self.python = "/usr/bin/pythonX"
+        self.page_port = 0  # never the real 4711
+        self.opened = []
+        self.open_page = lambda url: self.opened.append(url) or True  # never a real browser
 
     def _ask(self, prompt, default=""):
         self.asked.append(prompt)
@@ -286,6 +290,91 @@ class ServeTests(Base):
         ctx = self.ctx()
         self.serve_in_thread(ctx)
         self.assertIn("did not answer", ctx.text)
+
+
+class SettingsPageTests(Base):
+    def page_json(self):
+        with open(os.path.join(self.home, "page.json")) as f:
+            return json.load(f)
+
+    def test_settings_opens_the_page_while_serve_runs(self):
+        self.setup_ok()
+        box = self.serve_in_thread(self.ctx())
+        told = self.page_json()
+        if os.name != "nt":
+            self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.home, "page.json")).st_mode), 0o600)
+        ctx = self.ctx()
+        self.assertEqual(self.run_cli(ctx, "settings"), 0, ctx.text)
+        self.assertEqual(ctx.opened, ["http://127.0.0.1:%d/#%s" % (told["port"], told["token"])])
+        self.assertNotIn(told["token"], ctx.text)
+        self.assertNotEqual(told["port"], box["server"].server_address[1])
+        self.assertEqual(self.get(told["port"], "/")[0], 200)
+
+    def test_settings_shows_the_link_when_no_browser_opens(self):
+        self.setup_ok()
+        self.serve_in_thread(self.ctx())
+        ctx = self.ctx()
+        ctx.open_page = lambda url: False
+        self.assertEqual(self.run_cli(ctx, "settings"), 0)
+        self.assertIn(self.page_json()["token"], ctx.text)
+
+    def test_settings_when_serve_is_not_running(self):
+        for kind in ("absent", "stale", "damaged", "odd"):
+            os.makedirs(self.home, exist_ok=True)
+            path = os.path.join(self.home, "page.json")
+            if kind == "stale":
+                with open(path, "w") as f:
+                    json.dump({"port": int(free_url().rsplit(":", 1)[1]), "token": "x" * 43}, f)
+            elif kind != "absent":
+                with open(path, "w") as f:
+                    f.write({"damaged": "{ nope", "odd": '{"port": "x", "token": 5}'}[kind])
+            ctx = self.ctx()
+            self.assertEqual(self.run_cli(ctx, "settings"), 1, kind)
+            self.assertIn("serve", ctx.text)
+            self.assertNotIn("unexpected", ctx.text)
+            self.assertEqual(ctx.opened, [])
+
+    def test_settings_never_gives_the_token_to_something_else_on_the_port(self):
+        lite = LiteLLMStandin()
+        threading.Thread(target=lite.serve_forever, daemon=True).start()
+        self.addCleanup(lambda: (lite.shutdown(), lite.server_close()))
+        os.makedirs(self.home)
+        with open(os.path.join(self.home, "page.json"), "w") as f:
+            json.dump({"port": lite.server_address[1], "token": "x" * 43}, f)
+        ctx = self.ctx()
+        self.assertEqual(self.run_cli(ctx, "settings"), 1)
+        self.assertEqual(ctx.opened, [])
+
+    def test_the_gateway_still_serves_when_the_pages_port_is_taken(self):
+        self.setup_ok()
+        hog = socket.socket()
+        hog.bind(("127.0.0.1", 0))
+        hog.listen(1)
+        self.addCleanup(hog.close)
+        ctx = self.ctx()
+        box = self.serve_in_thread(ctx, "--page-port", str(hog.getsockname()[1]))
+        self.assertEqual(self.get(box["server"].server_address[1], "/health")[0], 200)
+        self.assertEqual(len([x for x in ctx.said if "--page-port" in x]), 1)
+        self.assertFalse(os.path.exists(os.path.join(self.home, "page.json")))
+
+    def test_the_token_goes_when_serve_stops_and_is_never_said(self):
+        self.setup_ok()
+        ctx = self.ctx()
+        box = self.serve_in_thread(ctx)
+        token = self.page_json()["token"]
+        box["server"].shutdown()
+        self.assertTrue(wait_until(lambda: box.get("code") == 0))
+        self.assertFalse(os.path.exists(os.path.join(self.home, "page.json")))
+        self.assertNotIn(token, ctx.text)
+
+    def test_serve_makes_the_scripts_folder_and_offers_commands(self):
+        self.setup_ok()
+        box = self.serve_in_thread(self.ctx())
+        self.assertTrue(os.path.isdir(os.path.join(self.home, "scripts")))
+        self.assertEqual(sorted(box["server"].actions.actions), ["open_app", "script", "web"])
+        p = Phones(os.path.join(self.home, "phones.json"))
+        key = p.pair(p.code("owner"), "P")[0]
+        self.assertEqual(self.get(box["server"].server_address[1], "/commands", key=key), (200, b'{"commands": []}'))
 
 
 class PairTests(Base):

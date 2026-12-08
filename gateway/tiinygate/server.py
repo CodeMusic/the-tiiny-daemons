@@ -12,14 +12,16 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Optional
 
-from . import minds, routes, songs, upstream
+from . import actions as actionsmod, commands as commandsmod, minds, routes, songs, upstream
 from .config import Config
-from .jobs import Busy, Jobs
+from .jobs import Busy, JobError, Jobs, Result
 from .phones import Limiter, Phones
 
 VERSION = 1
 MAX_BODY = 16 * 1024 * 1024
 PAIR_BODY = 8 * 1024
+COMMAND_BODY = 64 * 1024
+MAX_REPLY = 20000  # characters of a command's reply
 KEEPALIVE_S = 15
 POLL_S = 0.5
 CONNECTOR_HOST = "connector.api.tiiny"
@@ -59,11 +61,14 @@ class Gateway(ThreadingHTTPServer):
     allow_reuse_address = True
 
     def __init__(self, config: Config, phones: Phones, log=None, limiter: Optional[Limiter] = None,
-                 jobs: Optional[Jobs] = None):
+                 jobs: Optional[Jobs] = None, commands: Optional[commandsmod.Commands] = None,
+                 actions: Optional[actionsmod.Registry] = None):
         super().__init__(("127.0.0.1", config.port), Handler)
         self.config = config
         self.phones = phones
         self.jobs = jobs or Jobs()
+        self.commands = commands  # None: this gateway has none
+        self.actions = actions or actionsmod.Registry()
         self.health = minds.Health()
         self.first_byte_s = minds.FIRST_BYTE_S
         self.choose_budget_s = minds.CHOOSE_BUDGET_S
@@ -90,8 +95,9 @@ class Gateway(ThreadingHTTPServer):
 
 
 def make(config: Config, phones: Phones, log=None, limiter: Optional[Limiter] = None,
-         jobs: Optional[Jobs] = None) -> Gateway:
-    return Gateway(config, phones, log=log, limiter=limiter, jobs=jobs)
+         jobs: Optional[Jobs] = None, commands: Optional[commandsmod.Commands] = None,
+         actions: Optional[actionsmod.Registry] = None) -> Gateway:
+    return Gateway(config, phones, log=log, limiter=limiter, jobs=jobs, commands=commands, actions=actions)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -154,7 +160,7 @@ class Handler(BaseHTTPRequestHandler):
             if route.kind == "owner" and phone.kind != "owner":
                 self.close_connection = True
                 return self._json(403, {"error": "owner phones only"})
-        body = self._body(PAIR_BODY if route.kind == "open" else MAX_BODY)
+        body = self._body(PAIR_BODY if route.kind == "open" else COMMAND_BODY if route.name == "commands" else MAX_BODY)
         if body is None:
             return
         getattr(self, "_do_" + route.name, self._model_action)(route, body, phone)
@@ -377,8 +383,58 @@ class Handler(BaseHTTPRequestHandler):
                     break
                 self.wfile.write(piece)
 
+    # ---- the owner's commands: a phone may list them and ask for one, and never make or change one (page.py) ----
     def _do_commands(self, route, body, phone):
-        self._json(501, {"error": "not built yet"})  # Task 18
+        srv = self.server
+        try:
+            found = srv.commands.list() if srv.commands else []
+        except commandsmod.Unreadable:
+            return self._json(503, {"error": "the home computer can't read its commands"})
+        found = [c for c in found if c.on and c.action in srv.actions.actions]
+        if route.args:
+            return self._run_command(next((c for c in found if c.id == route.args[0]), None), body, phone)
+        self._json(200, {"commands": [
+            {"id": c.id, "name": c.name, "match": c.match, "rules": [{"test": r.test, "words": r.words} for r in c.rules],
+             "confirm": c.confirm} for c in found if commandsmod.may_use(c, phone.kind)]})
+
+    def _run_command(self, command, body, phone):
+        srv = self.server
+        if command is None:
+            return self._json(404, {"error": "no such command"})
+        if not commandsmod.may_use(command, phone.kind):
+            return self._json(403, {"error": "owner phones only"})
+        try:
+            req = json.loads(body)
+            text, daemon = req["text"], req.get("daemon", "")
+            if not isinstance(text, str) or not isinstance(daemon, str) or len(text) > commandsmod.MAX_TEXT:
+                raise ValueError
+        except (ValueError, KeyError, TypeError, RecursionError):
+            return self._json(400, {"error": "send {text, daemon}, the text up to %d letters" % commandsmod.MAX_TEXT})
+        text, daemon = commandsmod.clean_text(text), commandsmod.clean_daemon(daemon)
+        rest = commandsmod.fits(command, text)
+        if rest is None:
+            return self._json(409, {"error": "that message does not fit the command"})
+        store, action = srv.commands, srv.actions.actions[command.action]
+
+        def work(report):
+            try:
+                now = store.find(command.id)  # it may have waited behind another, and the owner may have changed it
+            except commandsmod.Unreadable:
+                now = None
+            if now != command:
+                raise JobError("that command was changed just now; try again")
+            result = action.run(dict(command.fields), text, rest, daemon, report)
+            if not isinstance(result, Result) or not isinstance(result.text, str):
+                raise JobError("the command came back with nothing")
+            result.text = commandsmod.clean_text(result.text)[:MAX_REPLY]
+            return result
+
+        try:
+            ident = srv.jobs.start("command", work, phone.key_hash)
+        except Busy:
+            return self._json(429, {"error": "commands are waiting already; try again soon"}, [("Retry-After", "30")])
+        self._note = "job"
+        self._json(202, srv.jobs.get(ident, phone.key_hash))
 
     def _do_models(self, route, body, phone):
         self._tiiny_json("models")

@@ -1,4 +1,4 @@
-"""The gateway's command line: setup, serve, pair, phones, revoke, minds, start-at-login, demo.
+"""The gateway's command line: setup, serve, settings, pair, phones, revoke, minds, start-at-login, demo.
 Every failure a person can meet is one plain sentence (Fail); a key is typed unseen and never printed or taken as an argument."""
 from __future__ import annotations
 
@@ -11,11 +11,14 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import webbrowser
 from typing import List, Optional
 from urllib.parse import urlsplit
 
-from . import config, login, minds, standin, upstream
+from . import actions, config, fsutil, login, minds, page, standin, upstream
+from .commands import Commands
 from .config import Config, Mind
 from .jobs import Jobs
 from .phones import CODE_LIFETIME, Phones
@@ -51,6 +54,8 @@ class Context:
         self.local_cloud = self.env.get("TIINY_DAEMONS_LOCAL_CLOUD") or LOCAL_CLOUD  # where to look for the DAEMONS local cloud
         self.platform = sys.platform
         self.python = sys.executable or "python3"
+        self.page_port = page.PORT  # where `serve` puts the commands page
+        self.open_page = webbrowser.open
         self.serving = None  # called with the running server, once it is listening
         self.log = None  # where the gateway's one line a request goes (None: standard error)
 
@@ -221,9 +226,35 @@ def offer_local_cloud(cfg: Config, ctx: Context) -> None:
 
 
 # ---- serve and demo ----
-def run_gateway(cfg: Config, phones: Phones, jobs: Jobs, ctx: Context, lines: List[str]) -> int:
+@contextlib.contextmanager
+def commands_page(store: Commands, registry, home: str, port: int, ctx: Context):
+    """The commands page, while the gateway runs. If it can't start, the gateway does without it."""
+    told = os.path.join(home, "page.json")
     try:
-        gate = make(cfg, phones, log=ctx.log, jobs=jobs)
+        srv = page.make(store, registry, port, ctx.log)
+    except (OSError, OverflowError):
+        ctx.out("The commands page could not start, because port %d is taken; everything else works (to put the page "
+                "elsewhere, add --page-port and another number)." % port)
+        yield
+        return
+    threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.2}, daemon=True).start()
+    try:
+        srv.announce(told)
+        ctx.out("To make commands, run `%s settings` in another window." % cmd_of(ctx.platform))
+        yield
+    finally:
+        srv.withdraw(told)
+        srv.shutdown()
+        srv.server_close()
+
+
+def run_gateway(cfg: Config, phones: Phones, jobs: Jobs, ctx: Context, lines: List[str], home: Optional[str] = None,
+                page_port: int = page.PORT) -> int:
+    """Serve until stopped. With a home, the owner's commands too, and the page they are made on."""
+    store = Commands(os.path.join(home, "commands.json")) if home else None
+    registry = actions.load(home) if home else None
+    try:
+        gate = make(cfg, phones, log=ctx.log, jobs=jobs, commands=store, actions=registry)
     except OSError as e:
         if e.errno in ADDRESS_IN_USE:
             raise Fail("Port %d is already in use, probably by another copy of the gateway. Stop that one, or use a "
@@ -234,12 +265,13 @@ def run_gateway(cfg: Config, phones: Phones, jobs: Jobs, ctx: Context, lines: Li
         ctx.out("Gateway listening on http://127.0.0.1:%d (this computer only). Press Ctrl+C to stop." % port)
         for line in lines:
             ctx.out(line)
-        if ctx.serving:
-            ctx.serving(gate)
-        try:
-            gate.serve_forever(poll_interval=0.2)
-        except KeyboardInterrupt:
-            pass
+        with commands_page(store, registry, home, page_port, ctx) if home else contextlib.nullcontext():
+            if ctx.serving:
+                ctx.serving(gate)
+            try:
+                gate.serve_forever(poll_interval=0.2)
+            except KeyboardInterrupt:
+                pass
     finally:
         gate.server_close()
     ctx.out("Stopped.")
@@ -261,7 +293,26 @@ def cmd_serve(args, ctx: Context) -> int:
     else:
         lines.append("Heads up: the Tiiny did not answer just now. %s" % say_tiiny_problem(kind, cfg.tiiny_url, extra))
         lines.append("The gateway starts anyway and tries the Tiiny again for each message.")
-    return run_gateway(cfg, phones, Jobs(os.path.join(home, "jobs")), ctx, lines)
+    fsutil.ensure_dir(os.path.join(home, "scripts"))
+    return run_gateway(cfg, phones, Jobs(os.path.join(home, "jobs")), ctx, lines, home,
+                       ctx.page_port if args.page_port is None else args.page_port)
+
+
+def cmd_settings(args, ctx: Context) -> int:
+    link = page.find(os.path.join(home_of(args, ctx), "page.json"))
+    if link is None:
+        raise Fail("The commands page isn't running. Start the gateway with `%s serve`, leave that window open, then run "
+                   "this again." % cmd_of(ctx.platform))
+    try:
+        opened = ctx.open_page(link)
+    except (OSError, webbrowser.Error):
+        opened = False
+    if opened:
+        ctx.out("Opening the commands page in your browser.")
+    else:
+        ctx.out("No browser opened. Paste this into one on this computer, and show it to nobody:")
+        ctx.out("    " + link)
+    return 0
 
 
 def cmd_demo(args, ctx: Context) -> int:
@@ -437,7 +488,10 @@ def build_parser(platform: str = sys.platform) -> argparse.ArgumentParser:
                     "other than ~/.tiiny-daemons (or set %s)." % HOME_ENV)
     sub = top.add_subparsers(dest="command")
     sub.add_parser("setup", help="tell it where your Tiiny is and its key").add_argument("--port", type=int)
-    sub.add_parser("serve", help="run the gateway").add_argument("--port", type=int)
+    serve = sub.add_parser("serve", help="run the gateway")
+    serve.add_argument("--port", type=int)
+    serve.add_argument("--page-port", type=int, help="the port for the commands page (%d unless you say)" % page.PORT)
+    sub.add_parser("settings", help="open the page where you make commands, in your browser")
     pair = sub.add_parser("pair", help="print a one-time code for a phone")
     pair.add_argument("--chat-only", action="store_true", help="the code makes a chat only phone")
     sub.add_parser("phones", help="list paired phones")
@@ -473,7 +527,7 @@ def main(argv: Optional[List[str]] = None, ctx: Optional[Context] = None) -> int
     if not args.command:
         ctx.out(parser.format_help())
         return 0
-    handlers = {"setup": cmd_setup, "serve": cmd_serve, "pair": cmd_pair, "phones": cmd_phones, "revoke": cmd_revoke,
+    handlers = {"setup": cmd_setup, "serve": cmd_serve, "settings": cmd_settings, "pair": cmd_pair, "phones": cmd_phones, "revoke": cmd_revoke,
                 "minds": cmd_minds, "start-at-login": cmd_login, "demo": cmd_demo}
     try:
         return handlers[args.command](args, ctx)
