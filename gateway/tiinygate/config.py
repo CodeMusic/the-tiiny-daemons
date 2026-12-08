@@ -9,6 +9,7 @@ from typing import List
 from . import fsutil
 
 DEFAULT_PATH = os.path.join(os.path.expanduser("~"), ".tiiny-daemons", "config.json")
+DEFAULT_PORT = 4710
 MIND_KINDS = ("openai", "acestep", "singing")
 
 
@@ -32,7 +33,7 @@ class Mind:
 class Config:
     tiiny_url: str
     tiiny_key: str
-    port: int = 8787
+    port: int = DEFAULT_PORT
     minds: List[Mind] = field(default_factory=list)
 
 
@@ -42,7 +43,7 @@ def load(path: str = DEFAULT_PATH) -> Config:
     return Config(
         tiiny_url=data["tiiny_url"],
         tiiny_key=data["tiiny_key"],
-        port=int(data.get("port", 8787)),
+        port=int(data.get("port", DEFAULT_PORT)),
         minds=[Mind(**m) for m in data.get("minds", [])],
     )
 

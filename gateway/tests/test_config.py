@@ -51,6 +51,16 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             config.load(self.path)
 
+    def test_port_defaults_to_4710(self):
+        config.save(self.path, sample())
+        with open(self.path) as f:
+            data = json.load(f)
+        del data["port"]
+        with open(self.path, "w") as f:
+            json.dump(data, f)
+        self.assertEqual(config.load(self.path).port, 4710)
+        self.assertEqual(Config("u", "k").port, 4710)
+
     def test_default_path_is_in_home(self):
         self.assertTrue(config.DEFAULT_PATH.endswith(os.path.join(".tiiny-daemons", "config.json")))
 
