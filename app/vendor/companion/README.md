@@ -1,0 +1,25 @@
+# Vendored from daemons-companion
+
+Everything in this folder except this file is written by `tools/copy_daemons.py` and **never edited by hand**: the tool
+regenerates it, and `python3 tools/copy_daemons.py --check` exits 1 when anything here differs from the companion.
+The layout mirrors the companion's `server/` (the files import each other as `../../data/x.json` and `./y.js`), so the
+copies run unchanged. They carry no note of their own, because a note would count as an edit; this file says where they are from.
+
+**Copied byte for byte** (from `daemons-companion/server/`):
+
+- `src/psyche/personaof.ts`, `src/psyche/voices.ts`, `src/psyche/gender.ts`, `src/psyche/sing.ts`
+- `src/machine/say.ts` (`sayable()`, the way DAEMONS is said DAY-mons)
+- `src/damagotchi/ownsong.ts`, `src/game/save/growth.ts`
+- `data/week.json`
+
+**Stand-ins**, cut by the tool from named lines of files whose other imports reach the companion's server (each says so in its first line):
+
+- `src/psyche/feelings.ts`: the `Feelings` types that `voices.ts` names
+- `src/game/save/reader.ts`: the one function, `shinyOf`, that `ownsong.ts` re-exports
+
+**Trimmed data**, made by the tool from the companion's, to the 399 daemons that have words of their own and the fields the app reads:
+
+- `data/species.json`
+- `data/songs.json`
+
+Metro resolves the copies' `./x.js` imports to `x.ts` through `app/metro.config.js`. Nothing here is Nintendo's; the sprites are in `app/data/sprites/`.

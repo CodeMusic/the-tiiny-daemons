@@ -1,0 +1,82 @@
+{
+ "_about": "Sunday first; each day's colour is the CHECKPOINT's trim (day_trims.h) and its note C to B (vision 9.21); its hue, chakra, the virtue and the shadow it is over, and the theme are the user's Xenith week (companion C-73).",
+ "days": [
+  {
+   "day": "Sunday",
+   "colour": "#833131",
+   "hue": "red",
+   "note": "C",
+   "chakra": "Root",
+   "virtue": "Chastity",
+   "shadow": "Lust",
+   "cue": "Chastity over Lust",
+   "theme": "Passion"
+  },
+  {
+   "day": "Monday",
+   "colour": "#734120",
+   "hue": "orange",
+   "note": "D",
+   "chakra": "Sacral",
+   "virtue": "Temperance",
+   "shadow": "Gluttony",
+   "cue": "Temperance over Gluttony",
+   "theme": "Development"
+  },
+  {
+   "day": "Tuesday",
+   "colour": "#B4B439",
+   "hue": "yellow",
+   "note": "E",
+   "chakra": "Solar Plexus",
+   "virtue": "Charity",
+   "shadow": "Greed",
+   "cue": "Charity over Greed",
+   "theme": "Connection"
+  },
+  {
+   "day": "Wednesday",
+   "colour": "#41AC41",
+   "hue": "green",
+   "note": "F",
+   "chakra": "Heart",
+   "virtue": "Diligence",
+   "shadow": "Sloth",
+   "cue": "Diligence over Sloth",
+   "theme": "Growth"
+  },
+  {
+   "day": "Thursday",
+   "colour": "#315A62",
+   "hue": "blue",
+   "note": "G",
+   "chakra": "Throat",
+   "virtue": "Forgiveness",
+   "shadow": "Wrath",
+   "cue": "Forgiveness over Wrath",
+   "theme": "Calm"
+  },
+  {
+   "day": "Friday",
+   "colour": "#393194",
+   "hue": "indigo",
+   "note": "A",
+   "chakra": "Third Eye",
+   "virtue": "Kindness",
+   "shadow": "Envy",
+   "cue": "Kindness over Envy",
+   "theme": "Intuition"
+  },
+  {
+   "day": "Saturday",
+   "colour": "#7B3194",
+   "hue": "violet",
+   "note": "B",
+   "chakra": "Crown",
+   "virtue": "Humility",
+   "shadow": "Pride",
+   "cue": "Humility over Pride",
+   "theme": "Flow"
+  }
+ ]
+}
