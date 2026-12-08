@@ -15,7 +15,7 @@ describe('settings', () => {
       models: { large: '', quick: '', voice: '', music: '' },
       instructions: '', profile: { name: '', picture: '', about: '' },
       away: { home: true, world: false, phone: true },
-      mind: { strength: 1, returnHours: 4, ruminate: true, maxRounds: 3, drift: true, driftHours: 6, driftMost: 4 },
+      mind: { strength: 1, returnHours: 4, ruminate: true, maxRounds: 3, drift: true, driftHours: 6, driftMost: 4, driftAt: 8, driftDays: 3, driftEvery: 1 },
       commandsOff: [],
     });
   });

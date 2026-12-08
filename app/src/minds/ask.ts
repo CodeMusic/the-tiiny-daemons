@@ -36,6 +36,21 @@ export const askGateway = (gateway: Gateway, allow: Allow, { beginMs = BEGIN_MS,
   }
 };
 
+const ONCE_MS = 180_000;
+
+/** One answer, all at once, for something other than a conversation; null if none came, whatever went wrong. */
+export async function askOnce(ask: AskMind, question: Question, ms = ONCE_MS): Promise<{ text: string, by: string } | null> {
+  const stop = new AbortController();
+  try {
+    const { text, by } = await within(() => ask(question, () => {}, stop.signal), ms);
+    return text.trim() ? { text: text.trim(), by } : null;
+  } catch {
+    return null;
+  } finally {
+    stop.abort();
+  }
+}
+
 // DRAFT, all of them.
 export const NO_WORDS = 'No answer came.';
 const QUIET = 'The connection went quiet.';

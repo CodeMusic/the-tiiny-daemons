@@ -1,9 +1,9 @@
 // The CHAT tab: one conversation at a time, its answers as they arrive. All words DRAFT.
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useState, useSyncExternalStore } from 'react';
 import { KeyboardAvoidingView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { answers } from '../chat/running';
+import { answers, regular } from '../chat/running';
 import { systemMessage, titleOf } from '../chat/turns';
 import { runs } from '../commands/running';
 import { chats } from '../store/db';
@@ -18,26 +18,25 @@ const MODE = 'regular';
 
 export function Chat(props: ChatProps) {
   const styles = useStyles();
-  const [thread, setThread] = useState<number | null>(() => chats.threads(MODE)[0]?.id ?? null);
+  const thread = useSyncExternalStore(regular.subscribe, regular.id);
   const [sheet, setSheet] = useState<'threads' | 'model' | null>(null);
   const [deletes, setDeletes] = useState(0);
-  const gate = useRef({ busy: false }).current;
   const rounds = useRounds();
   const { top } = useSafeAreaInsets();
 
   const { answering, send, stop, retry, forgetModel, model } = useTalk({
-    ...props, thread, daemon: '', gate,
+    ...props, thread, daemon: '', gate: regular.gate,
     system: () => ({ system: systemMessage(props.settings) }),
     begin: (words, newModel) => {
       const here = thread !== null && chats.thread(thread) ? thread : null; // it may have been deleted since Send was pressed
       return here ?? chats.newThread({ mode: MODE, title: titleOf(words), model: newModel });
     },
-    onSaid: setThread,
+    onSaid: regular.set,
   });
   const threads = useMemo(() => (sheet === 'threads' ? chats.threads(MODE) : []), [sheet, rounds, deletes]);
 
   const open = (id: number | null) => {
-    setThread(id);
+    regular.set(id);
     forgetModel();
     setSheet(null);
   };
@@ -45,7 +44,7 @@ export function Chat(props: ChatProps) {
   const remove = (id: number) => {
     answers.stop(id);
     runs.forget(id);
-    if (id === thread) setThread(null);
+    if (id === thread) regular.set(null);
     setDeletes((n) => n + 1);
   };
 

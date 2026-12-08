@@ -102,7 +102,9 @@ you next open the app. If the phone can't reach your home computer, its commands
 ## What keeps it safe
 
 - Only words a person types can set off a command, never words an AI wrote.
-- What you ask of a command, and what comes back, is not told to the AI you chat with.
+- In the app's regular mode, what you ask of a command, and what comes back, is not told to the AI you chat with. In DAEMONS
+  mode, your daemon is told both, once, so that it can tell you in its own way. Only your Tiiny, your minds at home or the
+  iPhone's own AI may be asked to, never a mind that leaves home, and it is not kept for what you say later.
 - A phone can ask for a command only if you let that kind of phone use it, and only with a message that fits.
 - The page answers only this computer, and only the browser tab that `settings` opened. Other websites can't use it.
 - If the file your commands are kept in is ever damaged, none run. The page says so, and the file is left alone.

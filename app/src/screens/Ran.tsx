@@ -8,15 +8,16 @@ import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'rea
 
 import { shownAs } from '../commands/runs';
 import { runs } from '../commands/running';
-import type { Run } from '../store/chats';
+import type { Retelling, Run } from '../store/chats';
 import { mediaUri } from '../store/media';
 import { themed } from '../theme/use';
-import { Action, Copy } from './Bubble';
+import { Action, Answer, Copy } from './Bubble';
 import { Bar } from './parts';
 
 const BROKEN = "This couldn't be shown.";
 
-export const Ran = memo(function Ran({ text, run }: { text: string, run: Run }) {
+/** `retold` is what a daemon said of it: after what came back, never instead. */
+export const Ran = memo(function Ran({ text, run, retold }: { text: string, run: Run, retold?: Retelling }) {
   const styles = useStyles();
   const seen = useSyncExternalStore(runs.subscribe, () => runs.seen(run.message));
   const { name, state, mime, file, why } = run;
@@ -25,26 +26,29 @@ export const Ran = memo(function Ran({ text, run }: { text: string, run: Run }) 
   const coming = state === 'done' && kind !== null && !file && !why;
   const progress = seen?.progress ?? 0;
   return (
-    <View style={styles.ran}>
-      <Text style={styles.name}>{name}</Text>
-      {!!text && <Text style={styles.words} selectable>{text}</Text>}
-      {!!file && kind === 'picture' && <Picture uri={mediaUri(file)} name={name} />}
-      {!!file && kind === 'sound' && <Sound uri={mediaUri(file)} />}
-      {!!file && kind === 'video' && <Video uri={mediaUri(file)} />}
-      {state === 'done' && !!mime && !kind && <Text style={styles.note}>It sent a kind of file this app can't show.</Text>}
-      {(going || (coming && !seen?.unfetched)) && (
-        <View style={styles.line}>
-          <ActivityIndicator />
-          <Text style={styles.note}>
-            {seen?.away ? "Your home computer can't be reached. Still looking." : coming ? 'Fetching what it made' : state === 'starting' ? 'Starting' : seen?.waiting ? 'Waiting its turn' : 'Running'}
-          </Text>
-        </View>
-      )}
-      {going && progress > 0 && <Bar label={name} fraction={progress} />}
-      {coming && seen?.unfetched && <Text style={styles.note}>What it made couldn't be fetched. It will be tried again when the app is next opened.</Text>}
-      {!!why && <Text style={styles.note}>{why}</Text>}
-      {!!text && <View style={styles.line}><Copy text={text} /></View>}
-    </View>
+    <>
+      <View style={styles.ran}>
+        <Text style={styles.name}>{name}</Text>
+        {!!text && <Text style={styles.words} selectable>{text}</Text>}
+        {!!file && kind === 'picture' && <Picture uri={mediaUri(file)} name={name} />}
+        {!!file && kind === 'sound' && <Sound uri={mediaUri(file)} />}
+        {!!file && kind === 'video' && <Video uri={mediaUri(file)} />}
+        {state === 'done' && !!mime && !kind && <Text style={styles.note}>It sent a kind of file this app can't show.</Text>}
+        {(going || (coming && !seen?.unfetched)) && (
+          <View style={styles.line}>
+            <ActivityIndicator />
+            <Text style={styles.note}>
+              {seen?.away ? "Your home computer can't be reached. Still looking." : coming ? 'Fetching what it made' : state === 'starting' ? 'Starting' : seen?.waiting ? 'Waiting its turn' : 'Running'}
+            </Text>
+          </View>
+        )}
+        {going && progress > 0 && <Bar label={name} fraction={progress} />}
+        {coming && seen?.unfetched && <Text style={styles.note}>What it made couldn't be fetched. It will be tried again when the app is next opened.</Text>}
+        {!!why && <Text style={styles.note}>{why}</Text>}
+        {!!text && <View style={styles.line}><Copy text={text} /></View>}
+      </View>
+      {retold && !(coming && !seen?.unfetched) && <Answer text={retold.text} thinking="" by={retold.by} />}
+    </>
   );
 });
 

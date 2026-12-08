@@ -73,7 +73,7 @@ describe('moodAt', () => {
     } as unknown as Mind;
     for (const now of [0, 3 * H, -5 * H, NaN, Infinity]) inRange(moodAt(bad, now, cfg));
     expect(moodAt({} as Mind, H, cfg).glad).toBe(0);
-    inRange(moodAt(bad, H, { strength: NaN, returnHours: 0, ruminate: true, maxRounds: -3, drift: true, driftHours: NaN, driftMost: NaN }));
+    inRange(moodAt(bad, H, { ...DEFAULT_MIND, strength: NaN, returnHours: 0, ruminate: true, maxRounds: -3, drift: true, driftHours: NaN, driftMost: NaN }));
   });
   it('does not change what it is given', () => {
     const m = { ...at('sad', 8), thought: { axis: 'sad' as Axis, why: 'a', rounds: 2, since: 0 } };

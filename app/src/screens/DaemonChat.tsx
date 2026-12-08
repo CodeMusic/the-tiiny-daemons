@@ -6,8 +6,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Daemon } from '../daemons/catalog';
 import { systemFor } from '../daemons/prompt';
 import { beginTalk, gateOf, talkWith } from '../daemons/talk';
-import { newMind } from '../mind/mood';
-import { chats } from '../store/db';
+import { talkMoves } from '../mind/minds';
+import { mindConfig } from '../mind/running';
+import { chats, minds } from '../store/db';
 import { themed } from '../theme/use';
 import { ModelButton, ModelMissing, ModelSheet } from './ChatSheets';
 import { Composer } from './Composer';
@@ -39,7 +40,7 @@ export function DaemonChat({ daemon, onLeave, ...props }: ChatProps & { daemon: 
     ...props, thread, daemon: daemon.name, gate: gateOf(daemon),
     system: () => {
       const now = Date.now();
-      const mind = newMind(daemon.base, now);
+      const mind = minds.load(daemon, props.settings.mind);
       return { system: systemFor(daemon, mind, props.settings, { short: false, now }), shortSystem: systemFor(daemon, mind, props.settings, { short: true, now }) };
     },
     begin: (_, newModel) => beginTalk(chats, daemon, newModel),
@@ -47,6 +48,7 @@ export function DaemonChat({ daemon, onLeave, ...props }: ChatProps & { daemon: 
       if (thread === null) shrink.begin();
       setSaid((n) => n + 1);
     },
+    onAnswered: (ask, said, answered) => { void talkMoves(ask, { minds, daemon, said, answered, cfg: mindConfig }); },
   });
 
   const { place } = shrink;

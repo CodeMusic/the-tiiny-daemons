@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { moodAt, newMind, push } from './mood';
+import { moodAt, newMind, push, setValues } from './mood';
 import { settle } from './drift';
-import { DEFAULT_MIND, type Axis, type Base, type Mind, type Trait } from './types';
+import { DEFAULT_MIND, type Axis, type Base, type Mind, type MindConfig, type Trait } from './types';
 
 const H = 3_600_000;
 const D = 24 * H;
@@ -221,5 +221,27 @@ describe('extreme stays small', () => {
     const before = JSON.stringify(m);
     settle(m, 30 * H, LONG);
     expect(JSON.stringify(m)).toBe(before);
+  });
+});
+
+describe('the limits in Settings', () => {
+  const start = () => setValues(newMind({ p: { O: 0, C: 0, E: 0, A: 0, N: 0 }, m: { glad: 0, mad: 0, sad: 0, afraid: 0, companionship: 0, belonging: 0, engagement: 0, excitement: 0 } }, 0), { m: { sad: 7 } }, 0, DEFAULT_MIND);
+  const slow = { ...DEFAULT_MIND, returnHours: 720 };
+  const H = 3_600_000;
+  const N = (hours: number, cfg: MindConfig) => settle(start(), hours * H, cfg).p.N;
+
+  it('how far out counts as an extreme', () => {
+    expect(N(7, slow)).toBe(0);
+    expect(N(7, { ...slow, driftAt: 6 })).toBe(1);
+  });
+
+  it('how long between one point and the next', () => {
+    expect(N(20, { ...slow, driftAt: 6 })).toBe(1);
+    expect(N(20, { ...slow, driftAt: 6, driftEvery: 0.25 })).toBe(3);
+  });
+
+  it('within how many days', () => {
+    expect(N(60, { ...slow, driftAt: 6, driftHours: 36, driftDays: 1 })).toBe(0);
+    expect(N(60, { ...slow, driftAt: 6, driftHours: 36, driftDays: 3 })).toBe(1);
   });
 });

@@ -25,6 +25,8 @@ export type Mind = {
   seen: number;
 };
 
-export type MindConfig = { strength: number, returnHours: number, ruminate: boolean, maxRounds: number, drift: boolean, driftHours: number, driftMost: number };
+export type MindConfig = { strength: number, returnHours: number, ruminate: boolean, maxRounds: number, drift: boolean, driftHours: number, driftMost: number,
+  /** What counts as an extreme, within how many days the driftHours of it must come, and how many days between a trait's points. */
+  driftAt: number, driftDays: number, driftEvery: number };
 
-export const DEFAULT_MIND: MindConfig = { strength: 1, returnHours: 4, ruminate: true, maxRounds: 3, drift: true, driftHours: 6, driftMost: 4 };
+export const DEFAULT_MIND: MindConfig = { strength: 1, returnHours: 4, ruminate: true, maxRounds: 3, drift: true, driftHours: 6, driftMost: 4, driftAt: 8, driftDays: 3, driftEvery: 1 };

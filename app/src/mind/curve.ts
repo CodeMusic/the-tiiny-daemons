@@ -7,12 +7,8 @@ export const TRAITS: readonly Trait[] = ['O', 'C', 'E', 'A', 'N'];
 export const AXES: readonly Axis[] = ['glad', 'mad', 'sad', 'afraid', 'companionship', 'belonging', 'engagement', 'excitement'];
 /** A shift up in these is unpleasant; in the other five, a shift down is. */
 export const UNPLEASANT: ReadonlySet<Axis> = new Set<Axis>(['mad', 'sad', 'afraid']);
-/** A mood at this far from zero, either way, is an extreme. */
-export const EXTREME = 8;
 /** What the `why` of a thought may be at its longest. */
 export const MAX_WHY = 120;
-/** Extremes older than this count for nothing, and are dropped. */
-export const DRIFT_WINDOW = 3 * DAY;
 export const MAX_EXTREMES = 100;
 
 const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
@@ -25,7 +21,7 @@ export function clamp(n: unknown, fallback = 0, lo = -10, hi = 10): number {
 }
 
 /** The config as numbers that can be used: out of range or missing becomes the default or the nearest limit. */
-export type Sane = { strength: number, T: number, ruminate: boolean, maxRounds: number, drift: boolean, driftMs: number, most: number };
+export type Sane = { strength: number, T: number, ruminate: boolean, maxRounds: number, drift: boolean, driftMs: number, most: number, extreme: number, window: number, every: number };
 export function sane(cfg: MindConfig): Sane {
   const num = (n: unknown, standard: number, lo: number, hi: number) => (finite(n) ? Math.min(hi, Math.max(lo, n)) : standard);
   return {
@@ -36,6 +32,9 @@ export function sane(cfg: MindConfig): Sane {
     drift: cfg?.drift !== false,
     driftMs: num(cfg?.driftHours, 6, 0.01, 72) * HOUR,
     most: num(cfg?.driftMost, 4, 0, 20),
+    extreme: num(cfg?.driftAt, 8, 1, 10),
+    window: num(cfg?.driftDays, 3, 0.1, 14) * DAY,
+    every: num(cfg?.driftEvery, 1, 0.1, 14) * DAY,
   };
 }
 
@@ -102,8 +101,8 @@ export function valueAt(mind: Mind, axis: Axis, now: number, T: number): number 
   return mind.base.m[axis];
 }
 
-/** The stretches of [lo, hi] in which sign * value is EXTREME or more, as [from, to] in whole milliseconds. */
-export function extremeSpans(segs: Seg[], sign: 1 | -1, lo: number, hi: number): [number, number][] {
+/** The stretches of [lo, hi] in which sign * value is `extreme` or more, as [from, to] in whole milliseconds. */
+export function extremeSpans(segs: Seg[], sign: 1 | -1, extreme: number, lo: number, hi: number): [number, number][] {
   const out: [number, number][] = [];
   for (const s of segs) {
     const a = Math.max(s.t0, lo);
@@ -112,10 +111,10 @@ export function extremeSpans(segs: Seg[], sign: 1 | -1, lo: number, hi: number):
     const y0 = sign * at(s, a);
     const y1 = sign * at(s, b);
     let span: [number, number] | null = null;
-    if (y0 >= EXTREME && y1 >= EXTREME) span = [a, b];
-    else if (y0 >= EXTREME || y1 >= EXTREME) {
-      const cross = a + ((EXTREME - y0) / (y1 - y0)) * (b - a);
-      span = y0 >= EXTREME ? [a, cross] : [cross, b];
+    if (y0 >= extreme && y1 >= extreme) span = [a, b];
+    else if (y0 >= extreme || y1 >= extreme) {
+      const cross = a + ((extreme - y0) / (y1 - y0)) * (b - a);
+      span = y0 >= extreme ? [a, cross] : [cross, b];
     }
     if (!span) continue;
     const last = out[out.length - 1];

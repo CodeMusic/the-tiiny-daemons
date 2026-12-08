@@ -1,6 +1,6 @@
 // settle: what a mind did while nobody was looking. Extremes since `seen`, drift from them, a thought that ended.
 import {
-  AXES, DAY, DRIFT_WINDOW, MAX_EXTREMES, TRAITS, clamp, extremeSpans, holdEnd, isTime, normalize, sane, track, valueAt, type Sane,
+  AXES, MAX_EXTREMES, TRAITS, clamp, extremeSpans, holdEnd, isTime, normalize, sane, track, valueAt, type Sane,
 } from './curve';
 import type { Axis, Mind, MindConfig, Trait } from './types';
 
@@ -26,7 +26,7 @@ export const DRIFT: { axis: Axis, sign: 1 | -1, moves: Partial<Record<Trait, 1 |
 
 /**
  * The mind as it is at `now`, made sound: stamps that are later than now (the clock was wrong when they were made) are
- * pulled back to now, so nothing waits on a time that has not come; time at 8 or beyond since `seen` is recorded from
+ * pulled back to now, so nothing waits on a time that has not come; time at an extreme since `seen` is recorded from
  * the curves the moods really followed; drift is applied from it; a thought that has run its course is let go with the
  * mood fading on from where it stood. Settling twice at one moment changes nothing the second time.
  * With no clock (`now` not a number) it only makes the mind sound.
@@ -45,7 +45,7 @@ export function settle(mind: Mind, now: number, cfg: MindConfig): Mind {
       if (!(now > lo)) continue;
       const segs = track(m0, axis, c.T);
       for (const sign of [1, -1] as const) {
-        for (const [from, to] of extremeSpans(segs, sign, lo, now)) {
+        for (const [from, to] of extremeSpans(segs, sign, c.extreme, lo, now)) {
           const prev = [...next.extreme].reverse().find((e) => e.axis === axis && e.sign === sign);
           if (prev && prev.to >= from - 1) prev.to = Math.max(prev.to, to);
           else next.extreme.push({ axis, sign, from, to });
@@ -58,11 +58,11 @@ export function settle(mind: Mind, now: number, cfg: MindConfig): Mind {
     .map((e) => ({ ...e, from: Math.min(e.from, now), to: Math.min(e.to, now) }))
     .filter((e) => e.to > e.from);
 
-  // 2. drift, along the timeline: each row fires at the moment it reached driftHours within the three days before that
+  // 2. drift, along the timeline: each row fires at the moment it reached driftHours within the window before that
   //    moment, whenever it was looked at; then what is older than the window goes and the newest hundred stay
   if (c.drift) driftAlong(next, m0, c, now);
   next.extreme = next.extreme
-    .map((e) => ({ ...e, from: Math.max(e.from, now - DRIFT_WINDOW) }))
+    .map((e) => ({ ...e, from: Math.max(e.from, now - c.window) }))
     .filter((e) => e.to > e.from)
     .slice(-MAX_EXTREMES);
 
@@ -96,21 +96,21 @@ export function settle(mind: Mind, now: number, cfg: MindConfig): Mind {
 
 type Span = Mind['extreme'][number];
 
-/** The sum, over the spans, of what lies in the window of three days ending at t and not after it. */
-const heldAt = (spans: Span[], t: number): number =>
-  spans.reduce((sum, e) => sum + Math.max(0, Math.min(e.to, t) - Math.max(e.from, t - DRIFT_WINDOW)), 0);
+/** The sum, over the spans, of what lies in the window ending at t and not after it. */
+const heldAt = (spans: Span[], t: number, window: number): number =>
+  spans.reduce((sum, e) => sum + Math.max(0, Math.min(e.to, t) - Math.max(e.from, t - window)), 0);
 
 /** The first moment in [lo, now] at which `spans` have `target` within the window ending then, or null. */
-function reached(spans: Span[], lo: number, now: number, target: number): number | null {
+function reached(spans: Span[], lo: number, now: number, target: number, window: number): number | null {
   if (lo > now) return null;
   const at = new Set<number>([lo, now]);
-  for (const e of spans) for (const x of [e.from, e.to, e.from + DRIFT_WINDOW, e.to + DRIFT_WINDOW]) if (x > lo && x < now) at.add(x);
+  for (const e of spans) for (const x of [e.from, e.to, e.from + window, e.to + window]) if (x > lo && x < now) at.add(x);
   const xs = [...at].sort((a, b) => a - b);
-  if (heldAt(spans, xs[0]) >= target) return xs[0];
+  if (heldAt(spans, xs[0], window) >= target) return xs[0];
   for (let i = 0; i + 1 < xs.length; i++) {
-    const s1 = heldAt(spans, xs[i + 1]);
+    const s1 = heldAt(spans, xs[i + 1], window);
     if (s1 < target) continue;
-    const s0 = heldAt(spans, xs[i]);
+    const s0 = heldAt(spans, xs[i], window);
     return Math.round(xs[i] + ((target - s0) / (s1 - s0)) * (xs[i + 1] - xs[i]));
   }
   return null;
@@ -125,8 +125,8 @@ function driftAlong(next: Mind, m0: Mind, c: Sane, now: number): void {
       if (spans.reduce((sum, e) => sum + (e.to - e.from), 0) < c.driftMs) continue;
       const movable = TRAITS.filter((t) => row.moves[t] !== undefined && canMove(next, m0, t, row.moves[t]!, c));
       if (movable.length === 0) continue;
-      const unlock = Math.min(...movable.map((t) => (next.drifted[t] === undefined ? -Infinity : next.drifted[t]! + DAY)));
-      const t = reached(spans, Math.max(unlock, Math.min(...spans.map((e) => e.from))), now, c.driftMs);
+      const unlock = Math.min(...movable.map((t) => (next.drifted[t] === undefined ? -Infinity : next.drifted[t]! + c.every)));
+      const t = reached(spans, Math.max(unlock, Math.min(...spans.map((e) => e.from))), now, c.driftMs, c.window);
       if (t !== null && (!best || t < best.t)) best = { t, row, spans };
     }
     if (!best) return;
@@ -134,13 +134,13 @@ function driftAlong(next: Mind, m0: Mind, c: Sane, now: number): void {
     for (const trait of TRAITS) {
       const step = row.moves[trait];
       const last = next.drifted[trait];
-      if (!step || (last !== undefined && t - last < DAY) || !canMove(next, m0, trait, step, c)) continue;
+      if (!step || (last !== undefined && t - last < c.every) || !canMove(next, m0, trait, step, c)) continue;
       next.p[trait] = clamp(next.p[trait] + step);
       next.drifted[trait] = t;
     }
     let owed = c.driftMs; // what it took is used up, the oldest first
     for (const e of spans.sort((a, b) => a.from - b.from)) {
-      e.from = Math.max(e.from, t - DRIFT_WINDOW);
+      e.from = Math.max(e.from, t - c.window);
       const take = Math.min(owed, Math.max(0, Math.min(e.to, t) - e.from));
       e.from += take;
       owed -= take;

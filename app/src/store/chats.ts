@@ -10,6 +10,9 @@ export type Message = { id: number, thread: number, role: Role, text: string, th
 /** A command's part of its 'ran' message. `job` is its id at the gateway; `file` is what it sent, kept here; `why` is what went wrong. */
 export type Run = { message: number, name: string, job: string, state: 'starting' | 'going' | 'done' | 'failed', mime: string, file: string, why: string };
 
+/** What a daemon said of what a command did: `message` is the 'ran' one. Only ever shown: it is in no conversation that a model is sent. */
+export type Retelling = { message: number, text: string, by: string };
+
 export type Sql = {
   exec(query: string): void;
   /** The new row's id. */
@@ -26,6 +29,7 @@ const TABLES = `
   CREATE INDEX IF NOT EXISTS messages_of ON messages (thread, id);
   CREATE TABLE IF NOT EXISTS runs (
     message INTEGER PRIMARY KEY, name TEXT NOT NULL, job TEXT NOT NULL, state TEXT NOT NULL, mime TEXT NOT NULL, file TEXT NOT NULL, why TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS retellings (message INTEGER PRIMARY KEY, text TEXT NOT NULL, "by" TEXT NOT NULL);
   PRAGMA user_version = 2;
 `;
 
@@ -62,6 +66,7 @@ export class Chats {
 
   deleteThread(id: number): void {
     this.#together(() => {
+      this.#sql.run('DELETE FROM retellings WHERE message IN (SELECT id FROM messages WHERE thread = ?)', id);
       this.#sql.run('DELETE FROM runs WHERE message IN (SELECT id FROM messages WHERE thread = ?)', id);
       this.#sql.run('DELETE FROM messages WHERE thread = ?', id);
       this.#sql.run('DELETE FROM threads WHERE id = ?', id);
@@ -108,6 +113,25 @@ export class Chats {
 
   runs(thread: number): Run[] {
     return this.#sql.all<Run>('SELECT r.* FROM runs r JOIN messages m ON m.id = r.message WHERE m.thread = ? ORDER BY m.id', thread);
+  }
+
+  /** A command's run, with the conversation it is in, the words that ran it, and the words that came back. */
+  ran(message: number): { run: Run, thread: Thread, asked: string, text: string } | null {
+    const run = this.run(message);
+    const m = this.#sql.all<Message>('SELECT * FROM messages WHERE id = ?', message)[0];
+    const thread = m && this.thread(m.thread);
+    if (!run || !thread) return null;
+    const asked = this.#sql.all<Message>("SELECT * FROM messages WHERE thread = ? AND id < ? AND role = 'asked' ORDER BY id DESC LIMIT 1", m.thread, message)[0];
+    return { run, thread, asked: asked?.text ?? '', text: m.text };
+  }
+
+  retold(thread: number): Retelling[] {
+    return this.#sql.all<Retelling>('SELECT r.* FROM retellings r JOIN messages m ON m.id = r.message WHERE m.thread = ? ORDER BY m.id', thread);
+  }
+
+  /** Nothing, if what it is of has been deleted. */
+  saveRetelling({ message, text, by }: Retelling): void {
+    if (this.run(message)) this.#sql.run('INSERT OR REPLACE INTO retellings (message, text, "by") VALUES (?, ?, ?)', message, text, by);
   }
 
   /** Every file that a command sent, in any conversation. */

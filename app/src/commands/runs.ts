@@ -1,10 +1,10 @@
 // Commands being run: each is a job on the home computer, and a bubble in a conversation, kept in the database. So an app closed part
 // way finds it again by the job's id. It is asked after only while somebody looks, and is never started twice.
 // What comes back is data: it is shown, and nothing else is ever done with it.
-// For DAEMONS mode: the conversation keeps what came back just as it came. A daemon's own way of saying it is for that mode's screen to add.
+// The conversation keeps what came back just as it came. In DAEMONS mode a daemon then says it in its own way (daemons/retell.ts), beside it.
 import { GatewayError, type Gateway, type Job } from '../net/gateway';
 import { CutOff, within } from '../net/sse';
-import type { Chats, Run } from '../store/chats';
+import type { Chats, Retelling, Run } from '../store/chats';
 
 /** Where the files go that commands send: the app's own folder (store/media.ts), or a Map in the tests. */
 export type Files = {
@@ -50,6 +50,7 @@ export class Runs {
   readonly #tries = new Map<number, number>();
   readonly #seen = new Map<number, Seen>();
   readonly #told = new Set<() => void>();
+  readonly #done = new Set<(message: number) => void>();
   #look: Look | null = null;
   #rounds = 0;
 
@@ -102,6 +103,18 @@ export class Runs {
   tidy(): void {
     const kept = new Set(this.#chats.runFiles());
     for (const name of this.#files.names()) if (!kept.has(name)) this.#files.remove(name);
+  }
+
+  /** Tells of each that is done, once it is kept and shown. */
+  onDone = (tell: (message: number) => void): (() => void) => {
+    this.#done.add(tell);
+    return () => { this.#done.delete(tell); };
+  };
+
+  /** Keeps what a daemon said of one, to be shown after it. */
+  retell(said: Retelling): void {
+    this.#chats.saveRetelling(said);
+    this.#round();
   }
 
   /** How one is getting on, if that is known. The same object until it changes. */
@@ -176,8 +189,10 @@ export class Runs {
       return true;
     }
     this.#see(id, { progress: job.progress ?? 0, waiting: job.state === 'queued', away: false });
-    if (job.state === 'done') this.#save(id, { state: 'done', ...(starting && { job: job.id }), text: job.text ?? '', mime: (job.mime ?? '').split(';')[0].trim().toLowerCase() });
-    else if (starting) this.#save(id, { state: 'going', job: job.id });
+    if (job.state === 'done') {
+      this.#save(id, { state: 'done', ...(starting && { job: job.id }), text: job.text ?? '', mime: (job.mime ?? '').split(';')[0].trim().toLowerCase() });
+      for (const tell of [...this.#done]) tell(id);
+    } else if (starting) this.#save(id, { state: 'going', job: job.id });
     return job.state === 'done';
   }
 

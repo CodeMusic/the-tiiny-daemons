@@ -30,6 +30,7 @@ export function Messages({ thread, rounds, onRetry }: Props) {
 
   const all = useMemo(() => (thread === null ? [] : chats.messages(thread)), [thread, rounds]);
   const ran = useMemo(() => new Map(thread === null ? [] : chats.runs(thread).map((r) => [r.message, r])), [thread, rounds]);
+  const retold = useMemo(() => new Map(thread === null ? [] : chats.retold(thread).map((r) => [r.message, r])), [thread, rounds]);
   const live = thread === null ? null : answers.live(thread);
   const last = all.at(-1);
   const newest = all.findLast((m) => m.role === 'user' || m.role === 'asked')?.id;
@@ -41,7 +42,7 @@ export function Messages({ thread, rounds, onRetry }: Props) {
       {all.length > most && <View style={styles.earlier}><Action label="Show earlier messages" onPress={() => { follow.end(); setMost(most + AT_ONCE); }} /></View>}
       {all.slice(-most).map((m) => {
         if (m.role === 'user' || m.role === 'asked') return <Said key={m.id} text={m.text} />;
-        if (m.role === 'ran') return <Ran key={m.id} text={m.text} run={ran.get(m.id)!} />;
+        if (m.role === 'ran') return <Ran key={m.id} text={m.text} run={ran.get(m.id)!} retold={retold.get(m.id)} />;
         if (m.id === live?.id) return <Arriving key={m.id} thread={m.thread} />;
         return (
           <Answer

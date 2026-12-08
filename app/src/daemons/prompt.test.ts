@@ -71,6 +71,34 @@ describe('who a daemon is', () => {
     expect(later(true)).not.toContain('sad');
   });
 
+  it('full, says what to do when asked about itself, and how it feels: the one mood, or the one feeling several make', () => {
+    const { mind: cfg } = settings();
+    const at = (m: object) => full(frost, settings(), setValues(newMind(frost.base, now), { m }, now, cfg));
+    const b = frost.base.m;
+    expect(full()).toMatch(/Asked about itself.*personality.*mood/s);
+    expect(full().split('Asked about itself')[1]).toContain(frost.said);
+    expect(at({ sad: b.sad + 6 })).toMatch(/Asked how it feels.*quite sad/s);
+    expect(at({ sad: b.sad + 6, companionship: b.companionship - 5 }).split('Asked how it feels')[1]).toContain('quite homesick');
+    expect(at({ glad: b.glad + 3, afraid: b.afraid + 3 }).split('Asked how it feels')[1]).toMatch(/one feeling.*a little glad and a little afraid/s);
+    expect(full().split('Asked how it feels')[1]).toContain('itself, at ease');
+  });
+
+  it('short, does too, and names the feeling several moods make', () => {
+    const mind = setValues(newMind(frost.base, now), { m: { sad: frost.base.m.sad + 6, companionship: frost.base.m.companionship - 5 } }, now, settings().mind);
+    expect(short(frost, settings(), mind)).toContain('quite homesick');
+    expect(short()).toMatch(/at ease.*Asked how you feel/s);
+    expect(short()).toMatch(/Asked about yourself/);
+  });
+
+  it('short, "you" is always the daemon, and never the person', () => {
+    for (const [m, words] of [[{ mad: -10 }, 'at peace with the person'], [{ companionship: 10 }, 'close to the person']] as const) {
+      const base = { ...frost.base, m: { ...frost.base.m, mad: 0, companionship: 0 } };
+      const text = short(frost, settings(), setValues(newMind(base, now), { m }, now, settings().mind));
+      expect(text).toContain(words);
+      expect(text).not.toMatch(/(with|to) you\b/);
+    }
+  });
+
   it('is given for every daemon', () => {
     for (const d of DAEMONS) inOrder(full(d), [`You are ${d.name}`, d.said, `Speak as ${d.name}`]);
   });

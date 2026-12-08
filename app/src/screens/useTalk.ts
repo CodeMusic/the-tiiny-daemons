@@ -8,6 +8,7 @@ import { answers } from '../chat/running';
 import { canSwitchThinking, chooseModel } from '../chat/turns';
 import { runCommand, sendTyped, usable, type Choice, type Command, type Typed } from '../commands/run';
 import { runs } from '../commands/running';
+import type { AskMind } from '../minds/ask';
 import { askMinds } from '../minds/chain';
 import type { Gateway, HomeCommand, Model } from '../net/gateway';
 import { chats, keep } from '../store/db';
@@ -28,9 +29,11 @@ type Options = ChatProps & {
   begin: (words: Typed, model: string) => number;
   /** It has been said there. */
   onSaid: (thread: number) => void;
+  /** It has been answered, and shown. `ask` is the quick thinking model, and goes nowhere that the message itself might not have. */
+  onAnswered?: (ask: AskMind, said: string, answered: string) => void;
 };
 
-export function useTalk({ gateway, settings, commands, up, thread, daemon, gate, system, begin, onSaid }: Options) {
+export function useTalk({ gateway, settings, commands, up, thread, daemon, gate, system, begin, onSaid, onAnswered }: Options) {
   const [newModel, setNewModel] = useState(''); // for a conversation not begun yet
   const [picks, setPicks] = useState(0);
   const [thinkingOn, setThinkingOn] = useState(() => keep.get(THINKING) === 'yes');
@@ -43,12 +46,19 @@ export function useTalk({ gateway, settings, commands, up, thread, daemon, gate,
   const switchable = canSwitchThinking(models?.find((m) => m.id === chosen.id));
   const answering = thread !== null && answers.live(thread) !== null;
 
-  const how = (): How => ({
-    ask: askMinds(gateway, settings.away, phoneMind),
-    ...system(),
-    model: chosen.id,
-    thinking: switchable ? thinkingOn : undefined,
-  });
+  const how = (): How => {
+    const ask = askMinds(gateway, settings.away, phoneMind);
+    const usual = chooseModel(models, '', settings.models.quick);
+    const quick = usual.missing ? chosen.id : usual.id;
+    const thinking = canSwitchThinking(models?.find((m) => m.id === quick)) ? false : undefined;
+    return {
+      ask,
+      ...system(),
+      model: chosen.id,
+      thinking: switchable ? thinkingOn : undefined,
+      onAnswered: onAnswered && ((said, answered) => onAnswered((question, ...rest) => ask({ ...question, model: quick, thinking }, ...rest), said, answered)),
+    };
+  };
 
   const say = (words: Typed, into: (to: number) => void) => {
     const to = begin(words, newModel);

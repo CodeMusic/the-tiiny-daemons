@@ -6,11 +6,13 @@ import app from '../../app.json';
 import phoneMind from '../../modules/phone-mind';
 import { nameOf } from '../chat/turns';
 import { PHONE_COMMANDS } from '../commands/run';
+import { daemonOf } from '../daemons/catalog';
 import type { Gateway, HomeCommand, Model } from '../net/gateway';
 import type { Change, Settings } from '../store/settings';
 import { listOf } from '../tiiny/list';
 import { choices, stateOf, suggested, type Job } from '../tiiny/models';
 import { themed, useColour } from '../theme/use';
+import { MindSettings } from './MindSettings';
 import { confirm, Line, Page, Section, Small, SwitchLine, Title } from './parts';
 import { Picture, ProfileSheet } from './Profile';
 import { Sheet } from './Sheet';
@@ -36,9 +38,10 @@ type Props = { gateway: Gateway, settings: Settings, home: Home, commands: HomeC
 export function SettingsTab({ gateway, settings, home, commands, up, onChange, onPairAgain }: Props) {
   const styles = useStyles();
   const colour = useColour();
-  const [sheet, setSheet] = useState<'profile' | Job | null>(null);
+  const [sheet, setSheet] = useState<'profile' | 'mind' | Job | null>(null);
   const models = useModelsOnce(gateway, up);
   const { away, profile } = settings;
+  const daemon = daemonOf(settings.daemon);
   const job = JOBS.find(([j]) => j === sheet);
 
   const modelNote = (j: Job) => {
@@ -78,7 +81,11 @@ export function SettingsTab({ gateway, settings, home, commands, up, onChange, o
         </Pressable>
       </Section>
 
-      {/* Mind goes here. */}
+      {settings.daemons && (
+        <Section title="Mind" note="How a daemon feels, what it is like, and how talking with you changes it.">
+          <Line first name={daemon ? `${daemon.name}'s mind` : "Every daemon's mind"} onPress={() => setSheet('mind')} />
+        </Section>
+      )}
 
       <Away away={away} home={home} onChange={onChange} />
 
@@ -97,6 +104,7 @@ export function SettingsTab({ gateway, settings, home, commands, up, onChange, o
       <Small>Unofficial: not made by, or connected with, Tiiny AI.</Small>
 
       <ProfileSheet up={sheet === 'profile'} profile={profile} onChange={onChange} onClose={() => setSheet(null)} />
+      <MindSettings up={sheet === 'mind'} daemon={daemon} cfg={settings.mind} onChange={onChange} onClose={() => setSheet(null)} />
       <Sheet title={job?.[1] ?? ''} up={!!job} onClose={() => setSheet(null)}>
         {job && (
           <ModelChoice
@@ -151,7 +159,7 @@ function Commands({ home, off, onChange }: { home: HomeCommand[] | null, off: st
   return (
     <Section
       title="Commands"
-      note="When a message you send fits one of these, your home computer does something. They are made there, on its own page; here you can turn them off for this phone. The AI you chat with isn't told what you ask of them, or what comes back."
+      note="When a message you send fits one of these, your home computer does something. They are made there, on its own page; here you can turn them off for this phone. In DAEMONS mode, your daemon is told what you asked and what came back, so that it can tell you in its own way; that stays at home or on this iPhone. Otherwise, the AI you chat with isn't told of either."
     >
       {all.map((c, i) => (
         <SwitchLine key={c.id} first={!i} name={c.name} note={c.confirm ? 'Asks first' : 'Runs without asking'} on={!off.includes(c.id)} onChange={(on) => set(c.id, on)} />

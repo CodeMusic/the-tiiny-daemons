@@ -5,8 +5,8 @@ import { CutOff } from '../net/sse';
 import type { Chats, Message } from '../store/chats';
 import { toSend } from './turns';
 
-/** Who to ask, and how. */
-export type How = { ask: AskMind, system: string, shortSystem?: string, model: string, thinking?: boolean };
+/** Who to ask, and how. `onAnswered` is told of a whole answer, once it is kept and shown, and of what it answered. */
+export type How = { ask: AskMind, system: string, shortSystem?: string, model: string, thinking?: boolean, onAnswered?: (said: string, answered: string) => void };
 /** An answer so far; `id` is the message it will be. */
 export type Live = { id: number, text: string, thinking: string, by: string };
 
@@ -73,7 +73,7 @@ export class Answers {
     for (const tell of [...this.#told]) tell();
   }
 
-  async #ask(thread: number, id: number, replaces: boolean, { ask, system, shortSystem = system, model, thinking }: How): Promise<void> {
+  async #ask(thread: number, id: number, replaces: boolean, { ask, system, shortSystem = system, model, thinking, onAnswered }: How): Promise<void> {
     const live: Live = { id, text: '', thinking: '', by: '' };
     const going: Going = { live, shown: live, replaces, unsaved: false, stop: new AbortController() };
     this.#going.set(thread, going);
@@ -116,6 +116,12 @@ export class Answers {
     this.#going.delete(thread);
     if (why) this.#whys.set(id, why);
     this.#round();
+    if (why) return;
+    try {
+      onAnswered?.(messages!.at(-1)?.content ?? '', going.live.text);
+    } catch {
+      // the answer is there, whatever was to be made of it
+    }
   }
 
   #round(): void {

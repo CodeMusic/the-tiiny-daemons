@@ -14,6 +14,7 @@ import { SettingsTab } from './Settings';
 import { Tiiny } from './Tiiny';
 import { useCommands } from './useCommands';
 import { useHome } from './useHome';
+import { useRetelling } from './useRetelling';
 import type { ChatProps } from './useTalk';
 
 import '../tiiny/awake';
@@ -30,6 +31,7 @@ export function Tabs({ gateway, settings, onChange, onPairAgain }: Props) {
 
   const home = useHome(gateway, tab);
   const commands = useCommands(gateway, home.status);
+  useRetelling(gateway, settings);
   const kind = home.status?.kind ?? settings.kind;
   useEffect(() => { if (kind !== settings.kind) onChange({ kind }); }, [kind]);
 

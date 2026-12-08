@@ -2,7 +2,7 @@
 import { personaOf, speciesFacts } from '../../vendor/companion/src/psyche/personaof';
 import { personWords } from '../chat/turns';
 import type { Mind } from '../mind/types';
-import { moodWords, personalityWords, strongestMood } from '../mind/words';
+import { feeling, moodWords, oneFeeling, personalityWords } from '../mind/words';
 import type { Settings } from '../store/settings';
 import type { Daemon } from './catalog';
 
@@ -17,10 +17,13 @@ export function systemFor(daemon: Daemon, mind: Mind, settings: Said, { short, n
   return short ? shortFor(daemon, mind, settings, now) : fullFor(daemon, mind, settings, now);
 }
 
-function fullFor({ id, name }: Daemon, mind: Mind, { instructions, profile, mind: cfg }: Said, now: number): string {
+function fullFor({ id, name, said }: Daemon, mind: Mind, { instructions, profile, mind: cfg }: Said, now: number): string {
+  const { off, words } = feeling(mind, now, cfg);
   return together([
     personaOf(speciesFacts(id, ''), { roomy: true, person: profile.name.trim() || 'the person you are talking with' }),
-    `Two notes on ${name}, in which "it" is ${name} and "you" is the person.\nIts personality: ${personalityWords(mind.p)}.\n${moodWords(mind, now, cfg)}`,
+    `Two notes on ${name}, in which "it" is ${name} and "you" is the person.\nIts personality: ${personalityWords(mind.p)}.\n${moodWords(mind, now, cfg)}\n`
+      + `Asked about itself, it speaks from its personality, seen through its mood, and at the heart of it is what it says of itself: "${said}"\n`
+      + `Asked how it feels, it says so: its personality sets the manner, and the answer is ${off.length > 1 ? 'the one feeling that these make together' : 'this'}: ${words}.`,
     `Speak as ${name}, in the first person, as a creature would: plain words, usually one to three short sentences, and more only when more is needed. `
       + 'Say only what is said aloud: no actions, no stage directions, and not your name first. Help truly with what you are asked, in your own way, and never make up what you do not know.',
     personWords(profile),
@@ -29,10 +32,10 @@ function fullFor({ id, name }: Daemon, mind: Mind, { instructions, profile, mind
 }
 
 function shortFor({ name, types, said }: Daemon, mind: Mind, { instructions, profile, mind: cfg }: Said, now: number): string {
-  const mood = strongestMood(mind, now, cfg);
+  const mood = (oneFeeling(mind, now, cfg) || 'yourself, at ease').replace(/\b(with|to) you$/, '$1 the person'); // here, "you" is the daemon
   const parts = [
     `You are ${name}, a ${types.join('/')} daemon, a small creature from the game DAEMONS. You say of yourself: "${said}"`,
-    `Your nature: ${personalityWords(mind.p)}.${mood ? ` Your mood now: ${mood}.` : ''}`,
+    `Your nature: ${personalityWords(mind.p)}. Your mood now: ${mood}. Asked about yourself, speak from that nature, in that mood. Asked how you feel, say that mood.`,
     `Speak as ${name}, in the first person: one to three short, plain sentences.`,
     personWords({ name: cut(profile.name, NAME_MAX), about: cut(profile.about, ABOUT_MAX) }),
   ];
