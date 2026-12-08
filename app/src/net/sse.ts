@@ -1,6 +1,7 @@
 // A chat answer as it arrives: server-sent events, one line of JSON each (gateway/tiinygate/server.py, docs/tiiny-api.md).
 
-export type Delta = { text?: string, thinking?: string };
+/** `wasThinking`: all the text so far turned out to be thinking. */
+export type Delta = { text?: string, thinking?: string, wasThinking?: true };
 export type ReadOptions = { idleMs?: number, signal?: AbortSignal };
 
 /** cut: the connection ended too soon. silent: nothing came for too long. told: the gateway said it failed. stopped: we did. */
@@ -37,7 +38,10 @@ export async function readSse(stream: ReadableStream<Uint8Array>, onDelta: (d: D
     if (!choice) return false;
     const { content, reasoning_content, reasoning } = choice.delta ?? {};
     const thought = reasoning_content || reasoning;
-    if (thought && typeof thought === 'string') onDelta({ thinking: thought });
+    if (thought && typeof thought === 'string') {
+      split.thought = true;
+      onDelta({ thinking: thought });
+    }
     if (content && typeof content === 'string') split.feed(content);
     if (choice.finish_reason) finished = true;
     return false;
@@ -108,26 +112,32 @@ const OPEN = '<think>';
 const CLOSE = '</think>';
 
 /**
- * Takes <think>...</think> out of the words, wherever the pieces break. It counts only where a line begins, as models write it:
- * an answer about the tag itself stays an answer.
+ * Takes <think>...</think> out of the words, wherever the pieces break. It opens only before the first words of the answer. Some
+ * models are begun inside it, and only close it: then all the words so far were thinking. A tag an answer speaks of stays there.
  */
 class ThinkSplit {
+  thought = false; // there has been thinking: a </think> from here on is only spoken of
   #held = ''; // the end of what came, if it may be the start of a tag
   #inside = false;
-  #begun = false;
-  #lineStart = true;
+  #said = ''; // the answer so far
 
   constructor(readonly onDelta: (d: Delta) => void) {}
 
   feed(piece: string): void {
     let text = this.#held + piece;
     this.#held = '';
-    for (let at; (at = this.#tag(text)) >= 0;) {
-      this.#give(text.slice(0, at));
-      text = text.slice(at + (this.#inside ? CLOSE : OPEN).length);
-      this.#inside = !this.#inside;
+    while (true) {
+      const opens = !this.#inside && !this.#said && text.trimStart().startsWith(OPEN);
+      const at = text.indexOf(opens ? OPEN : CLOSE);
+      if (at < 0) break;
+      const before = text.slice(0, at);
+      if (opens) this.#inside = true;
+      else if (this.#inside) this.#close(before);
+      else if (this.#ends(before)) this.#turn(before);
+      else this.#give(before + CLOSE);
+      text = text.slice(at + (opens ? OPEN : CLOSE).length);
     }
-    const held = ending(text, this.#inside ? CLOSE : OPEN);
+    const held = Math.max(ending(text, CLOSE), this.#inside || this.#said ? 0 : ending(text, OPEN));
     this.#give(text.slice(0, text.length - held));
     this.#held = text.slice(text.length - held);
   }
@@ -137,12 +147,23 @@ class ThinkSplit {
     this.#held = '';
   }
 
-  #tag(text: string): number {
-    if (this.#inside) return text.indexOf(CLOSE);
-    for (let at = text.indexOf(OPEN); at >= 0; at = text.indexOf(OPEN, at + 1)) {
-      if (blankLine(text.slice(0, at), this.#lineStart)) return at;
-    }
-    return -1;
+  #close(thinking: string): void {
+    this.#give(thinking);
+    this.#inside = false;
+    this.thought = true;
+  }
+
+  /** Whether a </think> after this is one that nothing here opened: none before it, and not in code, where a ` is yet to close. */
+  #ends(before: string): boolean {
+    const all = this.#said + before;
+    return !all.trim() || (!this.thought && !all.includes(OPEN) && all.split('`').length % 2 === 1);
+  }
+
+  #turn(before: string): void {
+    this.#give(before);
+    if (this.#said) this.onDelta({ wasThinking: true });
+    this.#said = '';
+    this.thought = true;
   }
 
   #give(text: string): void {
@@ -150,18 +171,11 @@ class ThinkSplit {
       if (text) this.onDelta({ thinking: text });
       return;
     }
-    this.#lineStart = blankLine(text, this.#lineStart);
-    const words = this.#begun ? text : text.trimStart();
+    const words = this.#said ? text : text.trimStart();
     if (!words) return;
-    this.#begun = true;
+    this.#said += words;
     this.onDelta({ text: words });
   }
-}
-
-/** Whether the line that text ends on is blank so far; `before`, whether it was already. */
-function blankLine(text: string, before: boolean): boolean {
-  const nl = text.lastIndexOf('\n');
-  return (nl >= 0 || before) && !text.slice(nl + 1).trim();
 }
 
 /** How much of the end of text could be the start of tag. */

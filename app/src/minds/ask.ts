@@ -1,28 +1,33 @@
 // How a question is put, whoever answers it, and the way that goes through the gateway.
 import { GatewayError, type Allow, type ChatMessage, type Gateway, type Task } from '../net/gateway';
 import { CutOff, readSse, within, type Delta } from '../net/sse';
+import { PhoneFault } from './phone';
 
 export type Turn = { role: 'user' | 'assistant', content: string };
 /** `shortSystem` is for a mind too small for `system`. `model` "" is whichever; `thinking` undefined is the model's own way. */
 export type Question = { system: string, shortSystem: string, messages: Turn[], model: string, task: Task, thinking?: boolean };
-/** A piece of an answer; `by`, said once as it begins, is who gives it ("tiiny", or another mind's name). */
+/** A piece of an answer; `by`, said once as it begins, is who gives it ("tiiny", "phone", or another mind's name). */
 export type Heard = Delta & { by?: string };
 export type AskMind = (question: Question, onDelta: (d: Heard) => void, signal: AbortSignal) => Promise<{ text: string, by: string }>;
 
 const BEGIN_MS = 120_000; // the gateway may take about 100 s choosing who answers, and says nothing meanwhile
+const REACH_MS = 6_000; // but says at once that it is there
 
-export const askGateway = (gateway: Gateway, allow: Allow, { beginMs = BEGIN_MS } = {}): AskMind => async (question, onDelta, signal) => {
+export const askGateway = (gateway: Gateway, allow: Allow, { beginMs = BEGIN_MS, reachMs = REACH_MS } = {}): AskMind => async (question, onDelta, signal) => {
   const { system, model, thinking, task } = question;
   const messages: ChatMessage[] = [...(system ? [{ role: 'system' as const, content: system }] : []), ...question.messages];
   const request = { messages, ...(model ? { model } : {}), ...(thinking === undefined ? {} : { thinking_enabled: thinking }) };
   const connection = new AbortController();
   try {
-    const { mind, body } = await within(() => gateway.chat(request, { allow, task, signal: connection.signal }), beginMs, signal);
+    const { mind, body } = await within(() => Promise.race([
+      gateway.chat(request, { allow, task, signal: connection.signal }),
+      gateway.found(reachMs).then(() => new Promise<never>(() => {})), // there: only its answer is waited for
+    ]), beginMs, signal);
     const by = mind ?? '';
     onDelta({ by });
     let text = '';
     await readSse(body, (d) => {
-      text += d.text ?? '';
+      text = (d.wasThinking ? '' : text) + (d.text ?? '');
       onDelta(d);
     }, { signal });
     return { text, by };
@@ -38,6 +43,12 @@ const STOPPED = 'Stopped.';
 const LOST = 'The connection was lost.';
 const NO_GATEWAY = "Your home computer couldn't be reached.";
 const NO_TIINY = "Your Tiiny didn't answer.";
+const PHONE: Record<PhoneFault['kind'], string> = {
+  unable: "This iPhone's own AI can't answer now.",
+  refused: "Your Tiiny couldn't answer, and this iPhone's own AI wouldn't.",
+  full: "Your Tiiny couldn't answer, and this iPhone's own AI ran out of room.",
+  failed: "This iPhone's own AI stopped before it had finished.",
+};
 
 /** What became of an answer that did not finish, for the person who asked. */
 export function whatWentWrong(e: unknown): string {
@@ -50,5 +61,6 @@ export function whatWentWrong(e: unknown): string {
     if (e.kind === 'silent') return QUIET;
     if (e.kind === 'told') return `The answer was cut off (${e.message.slice(0, 120)}).`;
   }
+  if (e instanceof PhoneFault) return PHONE[e.kind];
   return LOST;
 }

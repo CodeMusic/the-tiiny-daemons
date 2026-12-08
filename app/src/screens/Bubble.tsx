@@ -5,6 +5,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-nati
 
 import { blocks, spans, type Block } from '../chat/blocks';
 import { answers } from '../chat/running';
+import { byline } from '../minds/chain';
 import { colour } from '../theme/theme';
 
 export const Said = memo(function Said({ text }: { text: string }) {
@@ -23,6 +24,7 @@ type AnswerProps = {
 
 export const Answer = memo(function Answer({ text, thinking, by, arriving, why, onRetry }: AnswerProps) {
   const pieces = blocks(text);
+  const who = byline(by);
   // A piece is made anew once it is done with: iOS now and then leaves one that grew drawn at an earlier size.
   const key = (i: number) => (arriving && i === pieces.length - 1 ? 'growing' : i);
   return (
@@ -31,7 +33,7 @@ export const Answer = memo(function Answer({ text, thinking, by, arriving, why, 
       {pieces.map((b, i) => <Piece key={key(i)} code={b.code} text={b.text} />)}
       {arriving && !text && <ActivityIndicator style={styles.wait} accessibilityLabel="Answering" />}
       {!arriving && why && <Text style={styles.why}>{why}</Text>}
-      {!!by && by !== 'tiiny' && <Text style={styles.by}>Answered by {by}, not your Tiiny</Text>}
+      {who && <Text style={styles.by}>{who}</Text>}
       {!arriving && (
         <View style={styles.actions}>
           {!!text && <Copy text={text} />}

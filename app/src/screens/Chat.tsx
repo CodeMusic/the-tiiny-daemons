@@ -3,11 +3,12 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { Alert, AppState, Keyboard, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import phoneMind from '../../modules/phone-mind';
 import type { How } from '../chat/answers';
 import { answers } from '../chat/running';
 import { canSwitchThinking, chooseModel, systemMessage, thinkers, titleOf } from '../chat/turns';
-import { askGateway } from '../minds/ask';
-import type { Allow, Gateway, Model } from '../net/gateway';
+import { askMinds } from '../minds/chain';
+import type { Gateway, Model } from '../net/gateway';
 import { chats, keep } from '../store/db';
 import type { Settings } from '../store/settings';
 import { colour } from '../theme/theme';
@@ -20,8 +21,6 @@ const MODE = 'regular';
 const AT_ONCE = 30; // messages drawn, until earlier ones are asked for
 const NEAR = 40; // this close to the end is at it
 const CUT_OFF = 'This answer was cut off.';
-
-const allowed = ({ home, world }: Settings['away']): Allow => (world ? 'world' : home ? 'home' : 'tiiny');
 
 export function Chat({ gateway, settings }: { gateway: Gateway, settings: Settings }) {
   const [thread, setThread] = useState<number | null>(() => chats.threads(MODE)[0]?.id ?? null);
@@ -36,11 +35,6 @@ export function Chat({ gateway, settings }: { gateway: Gateway, settings: Settin
   const { top } = useSafeAreaInsets();
   const { fontScale } = useWindowDimensions();
 
-  useEffect(() => {
-    const leaving = AppState.addEventListener('change', (state) => { if (state !== 'active') answers.save(); });
-    return () => leaving.remove();
-  }, []);
-
   const own = useMemo(() => (thread === null ? newModel : chats.thread(thread)?.model ?? ''), [thread, newModel, picks]);
   const chosen = chooseModel(models, own, settings.models.quick);
   const switchable = canSwitchThinking(models?.find((m) => m.id === chosen.id));
@@ -48,7 +42,7 @@ export function Chat({ gateway, settings }: { gateway: Gateway, settings: Settin
   const threads = useMemo(() => (sheet === 'threads' ? chats.threads(MODE) : []), [sheet, rounds, deletes]);
 
   const how = (): How => ({
-    ask: askGateway(gateway, allowed(settings.away)),
+    ask: askMinds(gateway, settings.away, phoneMind),
     system: systemMessage(settings),
     model: chosen.id,
     thinking: switchable ? thinkingOn : undefined,

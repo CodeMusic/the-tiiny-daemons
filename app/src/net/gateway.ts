@@ -82,7 +82,7 @@ export async function pair(url: string, typedCode: string, name: string, options
   if (!code) throw new ConnectError('bad-code');
 
   const health = await call(options, url + '/health', {}, QUICK_MS).catch(() => { throw new ConnectError('not-found'); });
-  if (health.status !== 200 || object(health.json)?.gateway !== 'tiiny-daemons') throw new ConnectError('not-gateway');
+  if (!isGateway(health)) throw new ConnectError('not-gateway');
 
   const got = await call(options, url + '/pair', post({ code, name }), QUICK_MS).catch(() => { throw new ConnectError('not-found'); });
   if (got.status === 403) throw new ConnectError('bad-code');
@@ -110,6 +110,12 @@ export class Gateway {
   constructor(readonly url: string, key: string, options: Options = {}) {
     this.#key = key;
     this.#options = options;
+  }
+
+  /** Nothing, if a gateway answers at all within this time; otherwise it could not be reached. Sends no key. */
+  async found(ms: number): Promise<void> {
+    const got = await call(this.#options, this.url + '/health', {}, ms).catch(unreachable);
+    if (!isGateway(got)) unreachable();
   }
 
   async status(): Promise<Status> {
@@ -244,6 +250,8 @@ async function within<T>(ms: number, work: (signal: AbortSignal) => Promise<T>):
 }
 
 // ---- reading ----
+const isGateway = ({ status, json }: { status: number, json: unknown }) => status === 200 && object(json)?.gateway === 'tiiny-daemons';
+
 function parsed(text: string): unknown {
   try {
     return JSON.parse(text);

@@ -59,6 +59,33 @@ describe('an answer', () => {
     expect(answers.why(chats.messages(thread)[1].id)).toBeTruthy();
   });
 
+  it('that turns out to have been thinking so far goes there', async () => {
+    answers.send(thread, 'Hi', how);
+    turns[0].say({ text: 'Hm' });
+    turns[0].say({ wasThinking: true });
+    turns[0].say({ text: 'Hello' });
+    turns[0].finish('Hello');
+    await settle();
+    expect(chats.messages(thread)[1]).toMatchObject({ text: 'Hello', thinking: 'Hm', state: 'whole' });
+  });
+
+  it('for a conversation that cannot be read is not asked for, and is over, with why', async () => {
+    const read = chats.messages.bind(chats);
+    chats.messages = () => { throw new Error('disk'); };
+    answers.send(thread, 'Hi', how);
+    await settle();
+    chats.messages = read;
+    expect(turns).toHaveLength(0);
+    expect(answers.live(thread)).toBeNull();
+    const id = chats.messages(thread)[1].id;
+    expect(answers.why(id)).toMatch(/read/);
+    answers.retry(thread, how);
+    turns[0].finish('Hello');
+    await settle();
+    expect(kept()[1]).toEqual(['assistant', 'Hello', 'whole']);
+    expect(answers.why(id)).toBeNull();
+  });
+
   it('is one at a time in a conversation; two conversations may both be answered', async () => {
     answers.send(thread, 'Hi', how);
     answers.send(thread, 'Hi again', how);

@@ -1,6 +1,6 @@
 // Answers as they arrive: kept on the phone while they stream, so that whatever ends one (the connection, Stop, the app being
 // closed) leaves what came, once. Not part of any screen: an answer goes on while another is looked at.
-import { NO_WORDS, whatWentWrong, type AskMind, type Heard } from '../minds/ask';
+import { NO_WORDS, whatWentWrong, type AskMind, type Heard, type Turn } from '../minds/ask';
 import { CutOff } from '../net/sse';
 import type { Chats } from '../store/chats';
 import { toSend } from './turns';
@@ -13,7 +13,9 @@ export type Live = { id: number, text: string, thinking: string, by: string };
 type Going = { live: Live, shown: Live, replaces: boolean, unsaved: boolean, stop: AbortController, saving?: Timer, showing?: Timer };
 type Timer = ReturnType<typeof setTimeout>;
 
-const NOT_SAVED = "This iPhone couldn't keep this answer."; // DRAFT
+// DRAFT, both.
+const NOT_SAVED = "This iPhone couldn't keep this answer.";
+const NOT_READ = "This iPhone couldn't read this conversation.";
 
 export class Answers {
   readonly #chats: Chats;
@@ -34,14 +36,14 @@ export class Answers {
   send(thread: number, words: string, how: How): void {
     if (this.#going.has(thread)) return;
     const id = this.#chats.begin(thread, words);
-    this.#ask(thread, id, how);
+    this.#ask(thread, id, false, how);
   }
 
   /** Asks again for the last answer, if it never finished. What had come of it stays until there are words to put there. */
   retry(thread: number, how: How): void {
     const last = this.#chats.messages(thread).at(-1);
     if (this.#going.has(thread) || last?.role !== 'assistant' || last.state !== 'partial') return;
-    this.#ask(thread, last.id, how);
+    this.#ask(thread, last.id, !!last.text, how);
   }
 
   stop(thread: number): void {
@@ -71,11 +73,9 @@ export class Answers {
     for (const tell of [...this.#told]) tell();
   }
 
-  async #ask(thread: number, id: number, { ask, system, shortSystem = system, model, thinking }: How): Promise<void> {
-    const all = this.#chats.messages(thread);
-    const answer = all.find((m) => m.id === id)!;
+  async #ask(thread: number, id: number, replaces: boolean, { ask, system, shortSystem = system, model, thinking }: How): Promise<void> {
     const live: Live = { id, text: '', thinking: '', by: '' };
-    const going: Going = { live, shown: live, replaces: !!answer.text, unsaved: false, stop: new AbortController() };
+    const going: Going = { live, shown: live, replaces, unsaved: false, stop: new AbortController() };
     this.#going.set(thread, going);
     this.#whys.delete(id);
     this.#round();
@@ -83,7 +83,8 @@ export class Answers {
     const heard = (d: Heard) => {
       if (this.#going.get(thread) !== going) return; // it is over
       const was = going.live;
-      going.live = { id, text: was.text + (d.text ?? ''), thinking: was.thinking + (d.thinking ?? ''), by: d.by ?? was.by };
+      const [text, thinking] = d.wasThinking ? ['', was.thinking + was.text] : [was.text, was.thinking];
+      going.live = { id, text: text + (d.text ?? ''), thinking: thinking + (d.thinking ?? ''), by: d.by ?? was.by };
       going.unsaved = true;
       going.saving ??= setTimeout(() => this.#save(going), this.#saveMs);
       going.showing ??= setTimeout(() => {
@@ -98,15 +99,16 @@ export class Answers {
 
     let state: 'whole' | 'partial' = 'partial';
     let why: string | null = null;
+    let messages: Turn[] | null = null;
     try {
-      const messages = toSend(all.filter((m) => m.id < id));
+      messages = toSend(this.#chats.messages(thread).filter((m) => m.id < id));
       const question = { system, shortSystem, messages, model, task: thinking ? 'think' as const : 'quick' as const, thinking };
       const { text, by } = await Promise.race([ask(question, heard, going.stop.signal), stopped]);
       going.live = { ...going.live, text: text.trim() ? text : going.live.text, by };
       if (going.live.text.trim()) state = 'whole';
       else why = NO_WORDS;
     } catch (e) {
-      why = whatWentWrong(e);
+      why = messages ? whatWentWrong(e) : NOT_READ;
     }
     going.unsaved = true;
     clearTimeout(going.showing);

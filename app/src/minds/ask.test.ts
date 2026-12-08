@@ -7,10 +7,12 @@ const sse = (...events: unknown[]) => events.map((e) => `data: ${typeof e === 's
 const words = (content: string) => ({ choices: [{ delta: { content } }] });
 
 type Call = { body: any, headers: any, signal: AbortSignal };
-function gateway(reply: (c: Call) => Response | Promise<Response>) {
+const HEALTHY = () => new Response('{"ok":true,"gateway":"tiiny-daemons"}');
+function gateway(reply: (c: Call) => Response | Promise<Response>, health: () => Response | Promise<Response> = HEALTHY) {
   const calls: Call[] = [];
   const g = new Gateway('http://localhost:1', 'k', {
-    fetch: async (_url, init) => {
+    fetch: async (url, init) => {
+      if (url.endsWith('/health')) return health();
       const c = { body: JSON.parse(String(init.body)), headers: init.headers, signal: init.signal as AbortSignal };
       calls.push(c);
       return reply(c);
@@ -41,6 +43,36 @@ describe('askGateway', () => {
     const { g, calls } = gateway(() => new Promise(() => {}));
     await expect(askGateway(g, 'home', { beginMs: 20 })(question, () => {}, never)).rejects.toMatchObject({ kind: 'silent' });
     expect(calls[0].signal.aborted).toBe(true);
+  });
+
+  it('gives up soon on a gateway that cannot be found, however its request hangs', async () => {
+    const ways = [() => new Promise<Response>(() => {}), () => { throw new TypeError('no'); }, () => new Response('sign in to this Wi-Fi')];
+    for (const health of ways) {
+      const { g, calls } = gateway(() => new Promise(() => {}), health);
+      await expect(askGateway(g, 'home', { reachMs: 20 })(question, () => {}, never)).rejects.toMatchObject({ name: 'GatewayError', status: 0 });
+      expect(calls[0].signal.aborted).toBe(true);
+    }
+  });
+
+  it('waits for one that is there but slow', async () => {
+    const { g } = gateway(() => new Promise((ok) => setTimeout(() => ok(answer(sse(words('Hi'), '[DONE]'))), 60)));
+    expect((await askGateway(g, 'home', { reachMs: 20 })(question, () => {}, never)).text).toBe('Hi');
+  });
+
+  it('once an answer has begun, it no longer matters whether the gateway was found', async () => {
+    const body = new ReadableStream<Uint8Array>({
+      async pull(c) {
+        await new Promise((ok) => setTimeout(ok, 60));
+        c.enqueue(new TextEncoder().encode(sse(words('Hi'), '[DONE]')));
+      },
+    });
+    const { g } = gateway(() => new Response(body), () => new Promise(() => {}));
+    expect((await askGateway(g, 'home', { reachMs: 20 })(question, () => {}, never)).text).toBe('Hi');
+  });
+
+  it('leaves out of the answer what turned out to be thinking', async () => {
+    const { g } = gateway(() => answer(sse(words('Hm.\n'), words('</think>\n\nYes'), '[DONE]')));
+    expect((await askGateway(g, 'home')(question, () => {}, never)).text).toBe('Yes');
   });
 
   it('stops at once before the answer begins, and after, and lets the connection go', async () => {

@@ -23,7 +23,10 @@ function stream(pieces: (string | Uint8Array)[], { open = false, fail = false } 
 async function read(pieces: (string | Uint8Array)[], how: { open?: boolean, fail?: boolean, idleMs?: number, signal?: AbortSignal } = {}) {
   const got = { text: '', thinking: '', error: null as any, cancelled: false };
   const { body, seen } = stream(pieces, how);
-  const onDelta = (d: Delta) => { got.text += d.text ?? ''; got.thinking += d.thinking ?? ''; };
+  const onDelta = (d: Delta) => {
+    if (d.wasThinking) [got.thinking, got.text] = [got.thinking + got.text, ''];
+    got.text += d.text ?? ''; got.thinking += d.thinking ?? '';
+  };
   await readSse(body, onDelta, { idleMs: how.idleMs ?? 1000, signal: how.signal }).catch((e) => { got.error = e; });
   got.cancelled = seen.cancelled;
   return got;
@@ -138,8 +141,30 @@ describe('readSse: thinking', () => {
     expect(await read([said({ content: 'Yes\n<thi' })])).toMatchObject({ text: 'Yes\n<thi' });
   });
 
-  it('a second one, on a line of its own, is thinking; a <think> spoken of in a sentence is not', async () => {
-    expect(await read([said({ content: 'One\n<think>Hm</think>Two' }) + END])).toMatchObject({ text: 'One\nTwo', thinking: 'Hm' });
-    expect(await read([said({ content: 'The <think> tag' }) + END])).toMatchObject({ text: 'The <think> tag', thinking: '' });
+  it('only counts before the first words of the answer', async () => {
+    for (const text of ['One\n<think>Hm</think>Two', 'The <think> tag', 'So:\n```\n<think>\nHm\n```\nThe end', 'So:\n```\n<think>\nHm\n</think>\n```\nThe end']) {
+      expect(await read([said({ content: text }) + END])).toMatchObject({ text, thinking: '' });
+      expect(await read([...Array.from(text, (c) => said({ content: c })), END])).toMatchObject({ text, thinking: '' });
+    }
+    expect(await read([said({ content: '<think>A</think>\n<think>B</think>\nYes\n<think>no' }) + END])).toMatchObject({ text: 'Yes\n<think>no', thinking: 'AB' });
+  });
+
+  it('a </think> that nothing opened ends the thinking, which is all there was before it', async () => {
+    for (const all of ['Hm, a < b.\n</think>\n\nYes', 'Hm, a < b.\n</think>Yes']) {
+      expect(await read([said({ content: all }) + END])).toMatchObject({ text: 'Yes', thinking: 'Hm, a < b.\n' });
+      for (let i = 1; i < all.length; i++) {
+        expect(await read([said({ content: all.slice(0, i) }), said({ content: all.slice(i) }), END])).toMatchObject({ text: 'Yes', thinking: 'Hm, a < b.\n' });
+      }
+    }
+    expect(await read([said({ content: '</think>\n\nYes' }) + END])).toMatchObject({ text: 'Yes', thinking: '' });
+    expect(await read([said({ reasoning_content: 'Hm' }) + said({ content: '</think>\n\nYes' }) + END])).toMatchObject({ text: 'Yes', thinking: 'Hm' });
+  });
+
+  it('a </think> spoken of in an answer stays in it', async () => {
+    const about = 'End it with `</think>` then.';
+    expect(await read([said({ content: about }) + END])).toMatchObject({ text: about, thinking: '' });
+    expect(await read([said({ content: '<think>Hm</think>It ends at </think>.' }) + END])).toMatchObject({ text: 'It ends at </think>.', thinking: 'Hm' });
+    expect(await read([said({ content: 'Hm</think>It ends at </think>.' }) + END])).toMatchObject({ text: 'It ends at </think>.', thinking: 'Hm' });
+    expect(await read([said({ reasoning_content: 'Hm' }) + said({ content: 'It ends at </think>.' }) + END])).toMatchObject({ text: 'It ends at </think>.', thinking: 'Hm' });
   });
 });
