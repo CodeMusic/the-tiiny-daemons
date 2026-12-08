@@ -39,10 +39,14 @@ const LONGEST_S = 120;
 
 export const asked = (text: string): boolean => fits(SONG_COMMAND, text) !== null;
 
+// The first colon that words may come after. In "10:30", one doesn't.
+const COLON = /(?<lyrics>\blyrics[ \t]*:)\s*|:(?=\s|$)/i;
+const HEADS = /(?:^\s*[^\n]*|\n[^\p{L}\p{N}\n]*(?:(?:with|in|here are|and|the|my|these)[ \t]+)*)$/iu; // the first line, or one that is only this
+
 /** The words for a song, if they are in this: after "lyrics:", or three lines or more, less what asks for it. Just as they were. */
 export function lyricsIn(text: string): string | null {
-  const told = /\blyrics[ \t]*:\s*/i.exec(text);
-  if (told) return text.slice(told.index + told[0].length).trimEnd() || null;
+  const told = COLON.exec(text);
+  if (told?.groups?.lyrics && HEADS.test(text.slice(0, told.index))) return text.slice(told.index + told[0].length).trimEnd() || null;
   const words = withoutAsking(text);
   return words.split('\n').filter((l) => WORD.test(l)).length >= 3 ? words : null;
 }
@@ -62,7 +66,8 @@ function withoutAsking(text: string): string {
   }
   const after = /:[ \t]+(\S.*)$/.exec(first);
   if (after) return `${after[1]}\n${rest}`;
-  return rest.replace(/^(?:[ \t]*\n)+/, '').replace(/^[^\n]*:[ \t]*\n+/, ''); // and "in these words:"
+  const words = rest.replace(/^(?:[ \t]*\n)+/, '');
+  return ENDS.test(first) ? words : words.replace(/^[^\n]*:[ \t]*\n+/, ''); // and "in these words:"
 }
 
 const WORD = /[\p{L}\p{N}]/u;

@@ -66,6 +66,19 @@ describe('lyricsIn', () => {
     expect(lyricsIn('Sing about the 10:30 train\nslow\nsad')).toBe(null);
   });
 
+  it('and no line of them is taken for what asks', () => {
+    expect(lyricsIn('Sing this:\nShe told me:\nstay\nby\nme')).toBe('She told me:\nstay\nby\nme');
+    expect(lyricsIn('Sing this:\nhello\nI forgot the lyrics: la\nla')).toBe('hello\nI forgot the lyrics: la\nla');
+    expect(lyricsIn('Sing this: hello\nLyrics: la\nla')).toBe('hello\nLyrics: la\nla');
+    expect(lyricsIn('hello\nI forgot the lyrics: la\nla')).toBe('hello\nI forgot the lyrics: la\nla');
+    expect(lyricsIn('with these words:\nhello\nlyrics:\nla\nla')).toBe('hello\nlyrics:\nla\nla');
+  });
+
+  it('but "lyrics:" on a line of its own, before any of them, still begins them', () => {
+    expect(lyricsIn('Make a song about the 10:30 train\nslow and sad\nMy lyrics:\nla')).toBe('la');
+    expect(lyricsIn('Sing about the 10:30 train. Lyrics: la')).toBe('la');
+  });
+
   it('and two lines are only a request', () => {
     expect(lyricsIn('about the rain\n\nand the sea')).toBe(null);
     expect(lyricsIn('like this:\none\ntwo')).toBe(null);
