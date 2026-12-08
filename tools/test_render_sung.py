@@ -31,6 +31,7 @@ class Door:
         self.asked, self.deleted, self.looks, self.most_at_once, self.open = [], [], {}, 0, set()
         self.file, self.fails, self.never, self.key, self.lost = m4a(), {}, set(), KEY, False
         self.on_make = lambda n: None
+        self.queued, self.drops, self.drop_make = {}, {}, set()   # looks a job waits its turn; looks at it that are cut off; asks that are
         door = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -60,6 +61,8 @@ class Door:
                 door.open.add(job)
                 door.most_at_once = max(door.most_at_once, len(door.open))
                 door.on_make(len(door.asked))
+                if len(door.asked) in door.drop_make:
+                    return self.connection.close()
                 self.send(202, {"job": job})
 
             def do_GET(self):
@@ -72,6 +75,10 @@ class Door:
                     return self.send(200, door.file, "audio/mp4", len(door.file) + 50 if door.lost else None)
                 door.looks[job] = door.looks.get(job, 0) + 1
                 n = int(job, 16)
+                if door.looks[job] <= door.drops.get(n, 0):
+                    return self.connection.close()
+                if door.looks[job] <= door.queued.get(n, 0):
+                    return self.send(200, {"job": job, "state": "queued", "error": None, "seconds": None})
                 if door.looks[job] < 2 or n in door.never:
                     return self.send(200, {"job": job, "state": "making", "error": None, "seconds": None})
                 door.open.discard(job)
@@ -212,11 +219,66 @@ class Rendering(unittest.TestCase):
         self.assertIn("door", said)
         self.assertNotIn("Traceback", said)
 
-    def test_no_voice_stops_it_at_the_first(self):
-        self.door.fails = {1: "the voice answered 503"}
+    def test_no_voice_stops_it_once_a_second_has_been_tried(self):
+        self.door.fails = {1: "the voice answered 503", 2: "the voice answered 503"}
         code, said = self.run_tool("--write", "--all")
-        self.assertEqual((code, len(self.door.asked), self.sung), (2, 1, []))
+        self.assertEqual((code, len(self.door.asked), self.sung), (2, 2, []))
         self.assertIn("the voice answered 503", said)
+
+    def test_one_that_the_voice_will_not_say_is_passed_over(self):
+        for n in (1, 2):
+            with self.subTest(n):
+                shutil.rmtree(self.repo / "app/data/sung", True)
+                self.door.asked.clear()
+                self.door.looks.clear()
+                self.door.fails = {n: "the voice answered 500"}
+                code, _ = self.run_tool("--write", "--all")
+                self.assertEqual((code, self.sung), (1, ["%d.m4a" % i for i in (1, 2, 3) if i != n]))
+
+    def test_what_stopped_it_is_tried_last_the_next_time(self):
+        bad = {"ALPHA", "BETA"}
+        self.door.on_make = lambda n: self.door.fails.update({n: "the voice answered 500"} if self.door.asked[-1]["recipe"][13:-1] in bad else {})
+        self.assertEqual((self.run_tool("--write", "--all")[0], self.sung), (2, []))
+        self.assertEqual((self.run_tool("--write", "--all")[0], self.sung), (2, ["3.m4a"]))
+        bad.clear()
+        self.assertEqual((self.run_tool("--write", "--all")[0], len(self.sung)), (0, 3))
+
+    def test_a_look_that_is_cut_off_is_tried_again(self):
+        self.door.drops = {1: 3}
+        code, said = self.run_tool("--write", "--all")
+        self.assertEqual((code, len(self.door.asked), len(self.sung)), (0, 3, 3), said)
+
+    def test_a_door_that_stays_shut_is_given_up(self):
+        self.door.drops = {1: 1000}
+        code, said = self.run_tool("--write", "--all")
+        self.assertEqual((code, len(self.door.asked)), (2, 1))
+        self.assertIn("doesn't answer", said)
+
+    def test_an_ask_that_is_cut_off_fails_that_one_only(self):
+        self.door.drop_make = {1}
+        self.assertEqual((self.run_tool("--write", "--all")[0], self.sung), (1, ["2.m4a", "3.m4a"]))
+
+    def test_waiting_for_the_one_before_is_not_held_against_the_next(self):
+        self.door.never = {1}
+        self.door.queued = {2: 60}
+        code, said = self.run_tool("--write", "--all", "--minutes", "0.005")
+        self.assertEqual((code, self.sung), (1, ["2.m4a", "3.m4a"]), said)
+
+    def test_one_whose_turn_never_comes_is_given_up_and_taken_out_of_the_queue(self):
+        self.door.queued = {1: 100000}
+        code, said = self.run_tool("--write", "--queue", "0.005", "ALPHA")
+        self.assertEqual((code, self.sung, self.door.deleted), (1, [], ["%032x" % 1]))
+        self.assertIn("busy", said)
+
+    def test_the_index_can_be_put_right_with_no_door(self):
+        self.run_tool("--write", "--all")
+        (self.repo / "app/data/sung/2.m4a").unlink()
+        self.assertEqual(self.run_tool("--index", key=None, door="http://127.0.0.1:9")[0], 0)
+        self.assertNotIn("2.m4a", self.index())
+        self.assertIn("3.m4a", self.index())
+        (self.repo / "app/data/sung/3.m4a").unlink()
+        self.assertEqual(self.run_tool("--write", "--all", key=None)[0], 2)
+        self.assertNotIn("3.m4a", self.index())
 
     def test_one_that_fails_is_passed_over_and_told_of(self):
         self.door.fails = {2: "a bad cut"}

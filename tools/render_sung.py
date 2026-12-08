@@ -5,6 +5,7 @@
     python3 tools/render_sung.py ROVERCUB GUARDIAN            # the same, of these
     python3 tools/render_sung.py --write ROVERCUB GUARDIAN    # have these sung
     python3 tools/render_sung.py --write --all                # have all that aren't (overnight: it may take hours)
+    python3 tools/render_sung.py --index                      # only put app/data/sung.ts right, after files were deleted: no door needed
 
 It asks the companion's singing door (daemons-companion's seer/singing; --door, http://127.0.0.1:4003 unless told) for one
 daemon's verse at a time: the voice alone, which the app plays over the melody. The door needs a voice-design model loaded on
@@ -15,6 +16,7 @@ What it writes, each file whole or not at all:
   app/data/sung/<id>.m4a    a voice
   app/data/sung/made.json   what each was sung from, so that one whose song or recipe has changed is sung again, not used
   app/data/sung.ts          names those that can be used (React Native needs static requires)
+  app/data/sung/later.json  those that couldn't be sung, to be tried last the next time (not in git)
 
 Stop it whenever you like, and run it again: what is done isn't done twice.
 
@@ -40,6 +42,8 @@ REPO = Path(__file__).resolve().parent.parent
 DOOR = "http://127.0.0.1:4003"
 BYTES_A_SECOND = 11_600   # of song: measured on five parts the door had sung (96 kb/s AAC, a voice ending before its last rest)
 IN_A_ROW = 3              # this many that fail together, and something is wrong
+NO_VOICE = 2              # or this many for want of a voice: one alone may be words that the voice model won't say
+TRIES = 5                 # at a door that doesn't answer
 LARGEST = 5_000_000       # bytes: far more than a verse is
 REQUEST_S = 60
 
@@ -48,8 +52,16 @@ class Stop(Exception):
     """No more can be done. Its words are shown."""
 
 
+class Away(Stop):
+    """The door didn't answer, this time."""
+
+
 class NotSung(Exception):
     """This one couldn't be. Its words are shown."""
+
+
+class NoVoice(NotSung):
+    """This one couldn't be, and it may be that none can."""
 
 
 # ---- what is to be sung ---------------------------------------------------------------------------------------------
@@ -112,6 +124,15 @@ class Shelf:
             self.made = json.loads((self.folder / "made.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             self.made = {}
+        try:
+            self.later = json.loads((self.folder / "later.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            self.later = []
+
+    def put_off(self, i) -> None:
+        if i not in self.later:
+            self.later.append(i)
+            put(self.folder / "later.json", json.dumps(self.later).encode())
 
     def file(self, i) -> Path:
         return self.folder / ("%d.m4a" % i)
@@ -127,6 +148,9 @@ class Shelf:
         self.made[str(i)] = digest(self.want[i])
         put(self.folder / "made.json", ("{\n" + ",\n".join('"%s":"%s"' % kv for kv in sorted(self.made.items(), key=lambda kv: int(kv[0]))) + "\n}\n").encode())
         self.name_them()
+        if i in self.later:
+            self.later.remove(i)
+            put(self.folder / "later.json", json.dumps(self.later).encode())
 
     def tidy(self) -> None:
         for p in self.folder.glob("*.part") if self.folder.is_dir() else []:
@@ -165,7 +189,7 @@ class Door:
                 raise Stop("the singing door won't take that key.")
             return r.status, data
         except (OSError, http.client.HTTPException):
-            raise Stop("the singing door at %s doesn't answer." % self.at.netloc.rsplit("@", 1)[-1])
+            raise Away("the singing door at %s doesn't answer." % self.at.netloc.rsplit("@", 1)[-1])
         finally:
             c.close()
 
@@ -180,33 +204,55 @@ class Door:
         return out
 
 
-def render(door: Door, body: dict, limit_s: float, look_s: float) -> bytes:
-    """One part, sung."""
-    job = str(door.told("POST", "/v1/sing/make", body).get("job"))
+def patient(ask, look_s: float):
+    """What `ask` gives: again, less and less soon, if the door doesn't answer."""
+    for n in range(1, TRIES + 1):
+        try:
+            return ask()
+        except Away:
+            if n == TRIES:
+                raise
+            time.sleep(look_s * 2 ** (n - 1))
+
+
+def render(door: Door, body: dict, limit_s: float, queue_s: float, look_s: float) -> bytes:
+    """One part, sung: in limit_s once it is begun, and queue_s before, since one given up may still be at the door."""
+    try:
+        job = str(door.told("POST", "/v1/sing/make", body).get("job"))
+    except Away:   # it may have been heard, so it isn't asked again now
+        patient(lambda: door.ask("GET", "/health", keyed=False), look_s)
+        raise NotSung("the door didn't answer, but does now")
     if not re.fullmatch(r"[0-9a-f]{32}", job):
         raise NotSung("the door gave no job")
-    until = time.monotonic() + limit_s
+    asked, begun = time.monotonic(), None
     while True:
         time.sleep(look_s)
-        now = door.told("GET", "/v1/sing/job/" + job)
+        now = patient(lambda: door.told("GET", "/v1/sing/job/" + job), look_s)
         if now.get("state") == "done":
             break
         if now.get("state") == "failed":
             why = str(now.get("error") or "it doesn't say why")[:200]
-            # the door's own words when the model that speaks isn't there: so it will be with every one
-            if why.startswith("the voice answered") or "refused" in why:
-                raise Stop("the door has no voice to sing with (%s). Is a voice-design model loaded on the Tiiny?" % why)
-            raise NotSung(why)
-        if time.monotonic() > until:
+            # the door's own words when the model that speaks isn't there, or won't say this
+            raise (NoVoice if why.startswith("the voice answered") or "refused" in why else NotSung)(why)
+        if begun is None and now.get("state") != "queued":
+            begun = time.monotonic()
+        if begun is None and time.monotonic() > asked + queue_s:
+            forget(door, job)
+            raise NotSung("the door was busy too long")
+        if begun is not None and time.monotonic() > begun + limit_s:
             raise NotSung("it took too long")
-    status, sound = door.ask("GET", "/v1/sing/file/%s.m4a" % job)
+    status, sound = patient(lambda: door.ask("GET", "/v1/sing/file/%s.m4a" % job), look_s)
     if status != 200 or sound[4:8] != b"ftyp":
         raise NotSung("what came is not a sound")
+    forget(door, job)
+    return sound
+
+
+def forget(door: Door, job: str) -> None:
     try:
         door.ask("DELETE", "/v1/sing/file/" + job)
     except (Stop, NotSung):
         pass   # the door clears up by itself in time
-    return sound
 
 
 # ---- the command ----------------------------------------------------------------------------------------------------
@@ -220,12 +266,13 @@ def key_of(env) -> str:
 
 
 def sing(a, shelf: Shelf, todo: list) -> int:
+    shelf.tidy()
     door = Door(a.door, key_of(os.environ))
     if door.ask("GET", "/health", keyed=False)[0] != 200:
         raise Stop("what answers at that address is not the singing door.")
-    shelf.tidy()
+    todo = sorted(todo, key=lambda r: r["id"] in shelf.later)
     most = a.most * 1e6
-    failed, row = [], 0
+    failed, row, mute = [], 0, 0
     for n, r in enumerate(todo, 1):
         over = "render_sung: stopped. The songs would come to more than %g MB, which is for the author to decide (--most)." % a.most
         if shelf.bytes() > most:
@@ -233,16 +280,20 @@ def sing(a, shelf: Shelf, todo: list) -> int:
             return 3
         began = time.monotonic()
         try:
-            sound = render(door, shelf.want[r["id"]], a.minutes * 60, a.look)
+            sound = render(door, shelf.want[r["id"]], a.minutes * 60, a.queue * 60, a.look)
         except NotSung as e:
             print("%d of %d: %s couldn't be sung: %s" % (n, len(todo), r["name"], e), flush=True)
             failed.append(r["name"])
+            shelf.put_off(r["id"])
             row += 1
+            mute = mute + 1 if isinstance(e, NoVoice) else 0
+            if mute >= NO_VOICE:
+                raise Stop("the door has no voice to sing with (%s). Is a voice-design model loaded on the Tiiny?" % e)
             if row >= IN_A_ROW:
                 print("render_sung: stopped. %d together couldn't be sung, so something is wrong." % row)
                 return 1
             continue
-        row = 0
+        row = mute = 0
         old = shelf.file(r["id"]).stat().st_size if shelf.file(r["id"]).is_file() else 0
         if shelf.bytes() - old + len(sound) > most:
             print(over)
@@ -259,10 +310,12 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Have the daemons' own songs sung, for the app to carry.")
     ap.add_argument("names", nargs="*", help="which daemons, by name")
     ap.add_argument("--write", action="store_true", help="have them sung (without it, only say what there is to do)")
+    ap.add_argument("--index", action="store_true", help="only put app/data/sung.ts right")
     ap.add_argument("--all", action="store_true", help="with --write: every daemon")
     ap.add_argument("--door", default=DOOR, help="the singing door (%s)" % DOOR)
     ap.add_argument("--most", type=float, default=80, help="stop before the files come to more than this many megabytes (80)")
-    ap.add_argument("--minutes", type=float, default=15, help="give one part up after this long (15)")
+    ap.add_argument("--minutes", type=float, default=15, help="give one part up when it has been making this long (15)")
+    ap.add_argument("--queue", type=float, default=30, help="or has waited this many minutes to be begun (30)")
     ap.add_argument("--look", type=float, default=3, help="seconds between looks at how a part is getting on (3)")
     ap.add_argument("--repo", default=str(REPO), help="this repository (default: where this tool is)")
     a = ap.parse_args(argv)
@@ -277,6 +330,10 @@ def main(argv=None) -> int:
             raise Stop("say which daemons, or --all.")
         asked = [by_name[n.upper()] for n in dict.fromkeys(n.upper() for n in a.names)] or rows
         shelf = Shelf(repo, bodies(repo, rows, recipes(repo, rows)))
+        if a.index:
+            shelf.tidy()
+            print("render_sung: app/data/sung.ts names %d." % sum(shelf.has(r["id"]) for r in rows))
+            return 0
         todo = [r for r in asked if not shelf.has(r["id"])]
         if a.write:
             return sing(a, shelf, todo)

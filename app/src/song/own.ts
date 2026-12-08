@@ -17,7 +17,10 @@ const SOUNDING = 300; // of 32768: quieter is silence, and says nothing of how l
 const BIT = 16384; // samples done at once
 
 /** Its own verse. An evolved daemon's line has earlier ones, which are its earlier forms' own. */
-export const ownSong = ({ id }: Pick<Daemon, 'id'>): SongPart => SONGS.parts[String(id)];
+export const ownSong = ({ id }: Pick<Daemon, 'id'>): SongPart | null => SONGS.parts[String(id)] ?? null;
+
+/** The words of it. */
+export const wordsOf = (daemon: Pick<Daemon, 'id'>): string[] => (ownSong(daemon)?.sung ?? []).map(([word]) => word);
 
 export const secondsOf = (song: SongPart): number => partMs(song) / 1000;
 

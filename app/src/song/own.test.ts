@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { HARP } from '../../data/harp';
 import { mixWav, pcmWav, songVoicings, wavPcm } from '../../vendor/companion/src/shared/songmix';
 import { DAEMONS, daemonOf } from '../daemons/catalog';
-import { backed, bitByBit, making, melodyWav, ownSong, RATE, secondsOf, wordAt } from './own';
+import { backed, bitByBit, making, melodyWav, ownSong, RATE, secondsOf, wordAt, wordsOf } from './own';
 
-const cub = ownSong(daemonOf(1)!);
-const ALL = DAEMONS.map((d) => ({ d, song: ownSong(d) }));
+const cub = ownSong(daemonOf(1)!)!;
+const ALL = DAEMONS.map((d) => ({ d, song: ownSong(d)! }));
 const LONGEST = ALL.reduce((a, b) => (secondsOf(b.song) > secondsOf(a.song) ? b : a)).song;
 
 const header = (wav: Uint8Array) => {
@@ -38,9 +38,16 @@ describe("a daemon's own song", () => {
   });
 });
 
+describe('a daemon with no song', () => {
+  it('has none, and no words', () => {
+    expect([ownSong({ id: 9999 }), wordsOf({ id: 9999 })]).toEqual([null, []]);
+    expect(wordsOf({ id: 1 }).slice(0, 3)).toEqual(['Mind', 'what', 'you']);
+  });
+});
+
 describe('melodyWav', () => {
   it("is 16-bit mono, as long as its notes' beats at its bpm", () => {
-    for (const song of [cub, LONGEST, ...[343, 59].map((id) => ownSong(daemonOf(id)!))]) {
+    for (const song of [cub, LONGEST, ...[343, 59].map((id) => ownSong(daemonOf(id)!)!)]) {
       const wav = melodyWav(song);
       const samples = Math.round(((song.notes.reduce((n, [, beats]) => n + beats, 0) * 60) / song.bpm) * RATE);
       expect(header(wav)).toEqual({ riff: 'RIFF', size: wav.length - 8, wave: 'WAVE', kind: 1, channels: 1, rate: RATE, bits: 16, data: samples * 2 });

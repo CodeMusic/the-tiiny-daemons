@@ -1,4 +1,5 @@
 // A daemon sings its own song, with its words told in time. Nothing is asked of anybody: it works with no connection.
+import type { SongPart } from '../../vendor/companion/src/damagotchi/ownsong';
 import type { Files } from '../commands/runs';
 import type { Daemon } from '../daemons/catalog';
 import { CutOff, within } from '../net/sse';
@@ -49,13 +50,14 @@ export class Singer {
     this.#tell();
     let begun = false;
     try {
-      const file = await this.#file(daemon, signal);
+      const song = ownSong(daemon);
+      if (!song) throw new Error('it has no song');
+      const file = await this.#file(daemon, song, signal);
       begun = true;
       await sound.begin().catch(() => {});
       if (signal.aborted) throw new CutOff('stopped');
       going.doing = 'singing';
       this.#tell();
-      const song = ownSong(daemon);
       await sound.play(file, signal, (seconds) => this.#at(going, wordAt(song, seconds)));
     } catch (e) {
       if (!signal.aborted && !(e instanceof CutOff && e.kind === 'stopped')) {
@@ -64,6 +66,7 @@ export class Singer {
       }
     }
     this.#end(going);
+    if (!this.#kept.has(daemon.id) && this.#going?.daemon !== daemon.id) this.#forget(daemon.id); // it was for this once
     if (begun && mine() && !this.#going) sound.end();
   }
 
@@ -88,12 +91,16 @@ export class Singer {
     return () => { this.#told.delete(tell); };
   };
 
-  async #file(daemon: Daemon, signal: AbortSignal): Promise<string> {
+  async #file(daemon: Daemon, song: SongPart, signal: AbortSignal): Promise<string> {
     const { files, voice, voiceMs = VOICE_MS } = this.#deps;
     const file = `${daemon.id}.wav`;
     if (!this.#kept.delete(daemon.id)) {
-      const melody = await bitByBit(making(ownSong(daemon)), signal);
-      const sung = await within(() => voice(daemon), voiceMs, signal).catch(() => null);
+      const melody = await bitByBit(making(song), signal);
+      let came = true;
+      const sung = await within(() => voice(daemon), voiceMs, signal).catch(() => {
+        came = false; // it may the next time, so what is made without it isn't kept
+        return null;
+      });
       const both = sung && await bitByBit(backing(sung, melody), signal).catch(() => null); // one that can't be read is none
       if (signal.aborted) throw new CutOff('stopped');
       const handle = files.make(file);
@@ -102,6 +109,7 @@ export class Singer {
       } finally {
         handle.close();
       }
+      if (!came) return file;
     }
     this.#kept.add(daemon.id);
     for (const id of [...this.#kept].slice(0, -KEPT)) this.#forget(id);

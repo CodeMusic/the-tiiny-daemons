@@ -60,18 +60,18 @@ describe('singing', () => {
   it('with no sung file, plays the melody alone, and needs no connection', async () => {
     await singer.sing(cub);
     expect(log).toEqual(['begin', 'play', 'played', 'end']);
-    expect(same(played[0], melodyWav(ownSong(cub)))).toBe(true);
+    expect(same(played[0], melodyWav(ownSong(cub)!))).toBe(true);
     expect([singer.doing(cub.id), singer.failed(cub.id)]).toEqual([null, false]);
   });
 
   it('with one, plays the voice over the melody', async () => {
     voice = async (id) => (id === cub.id ? sung : null);
     await singer.sing(cub);
-    expect(same(played[0], backed(sung, melodyWav(ownSong(cub))))).toBe(true);
+    expect(same(played[0], backed(sung, melodyWav(ownSong(cub)!)))).toBe(true);
   });
 
   it('with one that can\'t be read, plays the melody alone', async () => {
-    const alone = melodyWav(ownSong(cub));
+    const alone = melodyWav(ownSong(cub)!);
     for (const bad of [async () => { throw new Error('no'); }, async () => new Uint8Array(9), () => new Promise<null>(() => {})]) {
       voice = bad;
       singer = new Singer({ files, sound, voice: ({ id }) => voice(id), voiceMs: 50 });
@@ -107,7 +107,7 @@ describe('singing', () => {
     disk.set('900.wav', sung);
     singer = new Singer({ files, sound, voice: async () => null });
     await singer.sing(cub);
-    expect([same(played[0], melodyWav(ownSong(cub))), disk.size]).toEqual([true, 1]);
+    expect([same(played[0], melodyWav(ownSong(cub)!)), disk.size]).toEqual([true, 1]);
   });
 });
 
@@ -159,13 +159,32 @@ describe('stopping', () => {
     await first;
     await until(() => log.includes('play'));
     expect(log).toEqual(['begin', 'play']);
-    expect(same(played[0], melodyWav(ownSong(frost)))).toBe(true);
+    expect(same(played[0], melodyWav(ownSong(frost)!))).toBe(true);
     singer.stop();
     await second;
   });
 });
 
+it('a voice that did not come in time is waited for again the next time', async () => {
+  singer = new Singer({ files, sound, voice: ({ id }) => voice(id), voiceMs: 50 });
+  voice = () => new Promise<null>(() => {});
+  playing = async () => { expect(disk.size).toBe(1); };
+  await singer.sing(cub);
+  expect(disk.size).toBe(0);
+  voice = async () => sung;
+  await singer.sing(cub);
+  expect(same(played[1], backed(sung, melodyWav(ownSong(cub)!)))).toBe(true);
+  await singer.sing(cub);
+  expect(made).toBe(2);
+});
+
 describe("what can't be played", () => {
+  it('is a song there is none of', async () => {
+    const none = { ...cub, id: 9999 };
+    await singer.sing(none);
+    expect([singer.failed(none.id), singer.doing(none.id), log]).toEqual([true, null, []]);
+  });
+
   it('is said, until the next time, and is made afresh then', async () => {
     playing = async () => { throw new Error('broken'); };
     await singer.sing(cub);

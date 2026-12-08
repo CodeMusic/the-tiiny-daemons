@@ -3,7 +3,7 @@ import { useSyncExternalStore } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { Daemon } from '../daemons/catalog';
-import { ownSong } from '../song/own';
+import { wordsOf } from '../song/own';
 import { themed, useColour } from '../theme/use';
 import { playOwn, singer } from '../voice/running';
 import { sayable } from '../voice/words';
@@ -44,7 +44,7 @@ export function SongWords({ daemon }: { daemon: Daemon }) {
     );
   }
   if (!doing) return null;
-  const words = (ownSong(daemon).sung ?? []).map(([w]) => w);
+  const words = wordsOf(daemon);
   return (
     <View style={styles.strip}>
       <Text style={styles.words} accessibilityLabel={sayable(words.join(' '))}>
