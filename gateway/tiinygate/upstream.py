@@ -21,6 +21,15 @@ class Upstream:
         length = resp.getheader("Content-Length")
         self.length = int(length) if length and length.isdigit() else None
 
+    def set_timeout(self, seconds: float) -> None:
+        """How long one read may wait from now on (the connection was opened with a shorter or longer one)."""
+        sock = self._sock or getattr(self._conn, "sock", None)
+        if sock is not None:
+            try:
+                sock.settimeout(seconds)
+            except OSError:
+                pass
+
     def read(self, n: int = 65536) -> bytes:
         """Whatever has arrived, at most n bytes; b'' at the end. Raises UpstreamError if the Tiiny falls silent too long."""
         try:
@@ -54,7 +63,7 @@ class Upstream:
 
 
 def ask(base: str, key: str, method: str, path: str, body: Optional[bytes] = None,
-        timeout: float = 30, host: Optional[str] = None) -> Upstream:
+        timeout: float = 30, host: Optional[str] = None, content_type: str = "application/json") -> Upstream:
     """Send method path to the Tiiny at base with the Tiiny's key; the reply is read as it arrives (see Upstream)."""
     parts = urlsplit(base)
     cls = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
@@ -63,7 +72,7 @@ def ask(base: str, key: str, method: str, path: str, body: Optional[bytes] = Non
     if host:
         headers["Host"] = host
     if body is not None:
-        headers["Content-Type"] = "application/json"
+        headers["Content-Type"] = content_type
     try:
         conn.request(method, path, body=body, headers=headers)
         sock = conn.sock

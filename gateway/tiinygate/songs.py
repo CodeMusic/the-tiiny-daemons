@@ -1,0 +1,222 @@
+"""A song made by a job: sung words with the creature's own tune behind them, from whichever mind can make it.
+
+Order: a singing mind when the phone sent `sing`; then the Tiiny's music route; then ACE-Step minds (cover mode, the
+tune as the source). Nothing is ever started or loaded: a music model that is not ready is simply the next target.
+A singing door's reply is the bare voice, passed back as it is (the phone lays it over the melody)."""
+from __future__ import annotations
+
+import base64
+import binascii
+import json
+import re
+import secrets
+import time
+from typing import Optional, Tuple
+from urllib.parse import urlsplit
+
+from . import minds, routes, upstream
+from .jobs import JobError, Report, Result
+
+TIINY_MUSIC_MODEL = "ACE-Step/AceStep-XL-Turbo"
+MAX_LYRICS, MAX_TITLE, MAX_STYLE = 8000, 200, 500
+MAX_MELODY = 10 * 1024 * 1024
+MAX_SING = 16 * 1024  # the singing door takes no more
+MIN_SECONDS, MAX_SECONDS, DEFAULT_SECONDS = 10, 300, 60
+MAX_SONG = 128 * 1024 * 1024
+MAX_WAIT_S = 20 * 60  # for a mind that works in the background
+POLL_S = 2.0
+ONE_CALL_S = 30
+COVER_STRENGTH = "0.8"
+
+
+class Song:
+    def __init__(self, title: str, style: str, lyrics: str, seconds: int, melody: Optional[bytes], sing: Optional[dict]):
+        self.title, self.style, self.lyrics, self.seconds, self.melody, self.sing = title, style, lyrics, seconds, melody, sing
+
+
+def parse(req) -> Song:
+    """A song asked for, or ValueError with a message fit for the phone. Lyrics are required: every song has sung words."""
+    if not isinstance(req, dict):
+        raise ValueError("send a JSON object")
+    lyrics = req.get("lyrics")
+    if not isinstance(lyrics, str) or not lyrics.strip():
+        raise ValueError("a song needs lyrics")
+    if len(lyrics) > MAX_LYRICS:
+        raise ValueError("lyrics are too long")
+    title, style = req.get("title", ""), req.get("style", "")
+    if not isinstance(title, str) or len(title) > MAX_TITLE:
+        raise ValueError("title must be text")
+    if not isinstance(style, str) or len(style) > MAX_STYLE:
+        raise ValueError("style must be text")
+    seconds = req.get("seconds", DEFAULT_SECONDS)
+    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not MIN_SECONDS <= seconds <= MAX_SECONDS:
+        raise ValueError("seconds must be %d to %d" % (MIN_SECONDS, MAX_SECONDS))
+    melody = None
+    if req.get("melody_b64") is not None:
+        try:
+            melody = base64.b64decode(req["melody_b64"], validate=True)
+        except (binascii.Error, ValueError, TypeError):
+            raise ValueError("melody_b64 must be base64")
+        if len(melody) > MAX_MELODY or melody[:4] != b"RIFF" or melody[8:12] != b"WAVE":
+            raise ValueError("melody_b64 must be a WAV")
+    sing = req.get("sing")
+    if sing is not None and (not isinstance(sing, dict) or len(json.dumps(sing)) > MAX_SING):
+        raise ValueError("sing must be an object up to 16 KB")
+    return Song(title.strip(), style.strip(), lyrics.strip(), int(seconds), melody, sing)
+
+
+class _Failed(Exception):
+    """This target could not make the song; the next may."""
+
+
+def _call(target: minds.Target, method: str, path: str, body: Optional[bytes] = None, *, timeout=ONE_CALL_S,
+          content_type="application/json", limit=1 << 20) -> Tuple[int, str, bytes]:
+    try:
+        up = upstream.ask(target.url, target.key, method, path, body, timeout=timeout, content_type=content_type)
+    except upstream.UpstreamError:
+        raise _Failed("unreachable")
+    try:
+        return up.status, up.content_type, up.read_all(limit)
+    except upstream.UpstreamError:
+        raise _Failed("broke")
+    finally:
+        up.close()
+
+
+def _json(raw: bytes):
+    try:
+        return json.loads(raw)
+    except ValueError:
+        raise _Failed("unreadable")
+
+
+def _mime(ctype: str, fallback: str) -> str:
+    kind = ctype.split(";")[0].strip().lower()
+    return kind if re.fullmatch(r"audio/[a-z0-9.+-]{1,30}", kind) else fallback
+
+
+def _prefix(target: minds.Target) -> str:
+    return urlsplit(target.url).path.rstrip("/")
+
+
+# ---- the Tiiny's own music route ----
+def _tiiny(target: minds.Target, song: Song, report: Report) -> Tuple[bytes, str, str]:
+    config = {"lyrics": song.lyrics, "caption": song.style, "seconds_total": song.seconds}
+    if song.melody:
+        config["reference_audio_base64"] = base64.b64encode(song.melody).decode("ascii")
+    body = json.dumps({"model": TIINY_MUSIC_MODEL, "config": config}).encode("utf-8")
+    status, ctype, data = _call(target, "POST", routes.upstream_path(routes.Route("chat", "music")), body,
+                                timeout=MAX_WAIT_S, limit=MAX_SONG)
+    if status != 200 or data[:4] != b"RIFF":  # 503 is "no music model is running": not ours to start
+        raise _Failed("refused")
+    return data, "audio/wav", "song"
+
+
+# ---- ACE-Step's own API: cover mode with the tune as the source ----
+def _multipart(fields: dict, files: dict) -> Tuple[bytes, str]:
+    edge = "----tiiny" + secrets.token_hex(12)
+    out = bytearray()
+    for k, v in fields.items():
+        out += ('--%s\r\nContent-Disposition: form-data; name="%s"\r\n\r\n%s\r\n' % (edge, k, v)).encode("utf-8")
+    for k, (name, data) in files.items():
+        out += ('--%s\r\nContent-Disposition: form-data; name="%s"; filename="%s"\r\n'
+                'Content-Type: audio/wav\r\n\r\n' % (edge, k, name)).encode("utf-8") + data + b"\r\n"
+    out += ("--%s--\r\n" % edge).encode("ascii")
+    return bytes(out), "multipart/form-data; boundary=" + edge
+
+
+def _acestep(target: minds.Target, song: Song, report: Report) -> Tuple[bytes, str, str]:
+    fields = {"task_type": "cover" if song.melody else "text2music", "prompt": song.style, "lyrics": song.lyrics,
+              "audio_duration": song.seconds}
+    files = {}
+    if song.melody:
+        fields["audio_cover_strength"] = COVER_STRENGTH
+        files["src_audio"] = ("melody.wav", song.melody)
+    body, ctype = _multipart(fields, files)
+    status, _, raw = _call(target, "POST", _prefix(target) + "/release_task", body, content_type=ctype)
+    if status != 200:
+        raise _Failed("refused")
+    try:
+        task = _json(raw)["data"]["task_id"]
+    except (KeyError, TypeError):
+        raise _Failed("unreadable")
+    end = time.monotonic() + MAX_WAIT_S
+    while time.monotonic() < end:
+        status, _, raw = _call(target, "POST", _prefix(target) + "/query_result",
+                               json.dumps({"task_id_list": [task]}).encode("utf-8"))
+        if status != 200:
+            raise _Failed("refused")
+        try:
+            row = _json(raw)["data"][0]
+            state = row["status"]
+        except (KeyError, IndexError, TypeError):
+            raise _Failed("unreadable")
+        if state == 1:
+            try:
+                path = _json(row["result"].encode("utf-8"))[0]["file"]
+            except (KeyError, IndexError, TypeError, AttributeError):
+                raise _Failed("unreadable")
+            if not isinstance(path, str) or not path.startswith("/v1/audio"):
+                raise _Failed("unreadable")
+            status, ctype, data = _call(target, "GET", _prefix(target) + path, timeout=300, limit=MAX_SONG)
+            if status != 200 or not data:
+                raise _Failed("refused")
+            return data, _mime(ctype, "audio/wav"), "song"
+        if state != 0:
+            raise _Failed("failed")
+        time.sleep(POLL_S)
+    raise _Failed("slow")
+
+
+# ---- the singing door (:4003 in the companion): the voice alone ----
+def _singing(target: minds.Target, song: Song, report: Report) -> Tuple[bytes, str, str]:
+    base = _prefix(target) + "/v1/sing"
+    status, _, raw = _call(target, "POST", base + "/make", json.dumps(song.sing).encode("utf-8"))
+    if status not in (200, 202):
+        raise _Failed("refused")
+    try:
+        job = _json(raw)["job"]
+        if not isinstance(job, str) or not job.isalnum():
+            raise TypeError
+    except (KeyError, TypeError):
+        raise _Failed("unreadable")
+    end = time.monotonic() + MAX_WAIT_S
+    while time.monotonic() < end:
+        status, _, raw = _call(target, "GET", "%s/job/%s" % (base, job))
+        if status != 200:
+            raise _Failed("refused")
+        row = _json(raw)
+        state = row.get("state") if isinstance(row, dict) else None
+        if state == "done":
+            status, ctype, data = _call(target, "GET", "%s/file/%s.m4a" % (base, job), timeout=120, limit=MAX_SONG)
+            try:
+                _call(target, "DELETE", "%s/file/%s" % (base, job))  # nothing is kept there
+            except _Failed:
+                pass
+            if status != 200 or not data:
+                raise _Failed("refused")
+            return data, _mime(ctype, "audio/mp4"), "voice"
+        if state == "failed":
+            raise _Failed("failed")
+        time.sleep(POLL_S)
+    raise _Failed("slow")
+
+
+_MAKERS = {"tiiny": _tiiny, "acestep": _acestep, "singing": _singing}
+
+
+def make(config, health: minds.Health, song: Song, allow: str, report: Report) -> Result:
+    """The job's work: try each song maker in order until one makes it. Text is 'voice' for a bare voice, else 'song'."""
+    targets = [t for t in minds.chain(config, "music", allow) if t.kind != "singing" or song.sing]
+    for i, t in enumerate(targets):
+        report(progress=i / (len(targets) + 1), by=t.name)
+        try:
+            data, mime, what = _MAKERS[t.kind](t, song, report)
+        except _Failed:
+            continue
+        path = report.new_file(".wav" if mime == "audio/wav" else ".m4a")
+        with open(path, "wb") as f:
+            f.write(data)
+        health.reached(t.name)
+        return Result(text=what, path=path, mime=mime, by=t.name)
+    raise JobError("no mind could make the song")

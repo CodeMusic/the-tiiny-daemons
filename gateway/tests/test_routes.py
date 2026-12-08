@@ -24,6 +24,11 @@ class MatchTests(unittest.TestCase):
             self.assertIsNotNone(r, (method, path))
             self.assertEqual(r.kind, kind, (method, path))
 
+    def test_a_job_and_its_file_are_told_apart(self):
+        self.assertEqual(routes.match("GET", "/jobs/abc-123").args, ("abc-123",))
+        self.assertEqual(routes.match("GET", "/jobs/abc-123/file").args, ("abc-123", "file"))
+        self.assertEqual(routes.match("POST", "/jobs/song").args, ())
+
     def test_model_id_is_one_or_two_clean_parts(self):
         ok = ["a", "a/b", "A.b-c_d/E.f", "Qwen/Qwen3.6-35B-A3B", "%51wen/x"]
         bad = ["", "/a", "a/", "a/b/c", ".a", "a/.b", "..", "../x", "a b", "a/..", "-a", "a\\b", "a%00b"]

@@ -17,7 +17,7 @@ MIND_KINDS = ("openai", "acestep", "singing")
 class Mind:
     name: str
     url: str
-    key: str
+    key: str = field(repr=False)  # never shown by a log line or a traceback
     think: str = ""
     quick: str = ""
     speak: str = ""
@@ -32,7 +32,7 @@ class Mind:
 @dataclass
 class Config:
     tiiny_url: str
-    tiiny_key: str
+    tiiny_key: str = field(repr=False)
     port: int = DEFAULT_PORT
     minds: List[Mind] = field(default_factory=list)
 

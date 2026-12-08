@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import queue
 import select
 import socket
@@ -11,8 +12,9 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Optional
 
-from . import routes, upstream
+from . import minds, routes, songs, upstream
 from .config import Config
+from .jobs import Busy, Jobs
 from .phones import Limiter, Phones
 
 VERSION = 1
@@ -29,26 +31,39 @@ def default_log(line: str) -> None:
     sys.stderr.flush()
 
 
-def open_chat(server, request: dict) -> upstream.Upstream:
-    """Where a chat request goes. Task 4 replaces this with minds.run(targets, request, first_byte_s=20)."""
-    cfg = server.config
-    return upstream.ask(cfg.tiiny_url, cfg.tiiny_key, "POST", routes.upstream_path(routes.Route("chat", "chat")),
-                        json.dumps(request).encode("utf-8"), timeout=60)
+def open_chat(server, request: dict, allow: str = "home", task: str = "think", gone=None):
+    """Where a chat request goes: the Tiiny, and when it is refused, away or silent, the owner's other minds (minds.run).
+    What comes back reads like an Upstream, plus .mind (who answered) and .tried (who was left first)."""
+    targets = minds.chain(server.config, task, allow)
+    target, stream = minds.run(targets, request, server.first_byte_s, gone=gone)
+    if stream.status == 200:
+        server.health.reached(target.name)
+    return stream
 
 
 class Gateway(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, config: Config, phones: Phones, log=None, limiter: Optional[Limiter] = None):
+    def __init__(self, config: Config, phones: Phones, log=None, limiter: Optional[Limiter] = None,
+                 jobs: Optional[Jobs] = None):
         super().__init__(("127.0.0.1", config.port), Handler)
         self.config = config
         self.phones = phones
+        self.jobs = jobs or Jobs()
+        self.health = minds.Health()
+        self.first_byte_s = minds.FIRST_BYTE_S
+        self._swept = time.monotonic()
         self.limiter = limiter or Limiter()
         self.log = log or default_log
         self.keepalive_s = KEEPALIVE_S
         self.poll_s = POLL_S
-        self.open_chat = open_chat  # the seam for Task 4
+        self.open_chat = open_chat
+
+    def service_actions(self):  # called by serve_forever between requests: old finished jobs go even when nobody asks
+        if time.monotonic() - self._swept >= 60:
+            self._swept = time.monotonic()
+            self.jobs.sweep()
 
     def handle_error(self, request, client_address):
         # No traceback, and nothing from the exception's text: only what kind it was.
@@ -57,8 +72,9 @@ class Gateway(ThreadingHTTPServer):
             self.log("error %s" % kind.__name__)
 
 
-def make(config: Config, phones: Phones, log=None, limiter: Optional[Limiter] = None) -> Gateway:
-    return Gateway(config, phones, log=log, limiter=limiter)
+def make(config: Config, phones: Phones, log=None, limiter: Optional[Limiter] = None,
+         jobs: Optional[Jobs] = None) -> Gateway:
+    return Gateway(config, phones, log=log, limiter=limiter, jobs=jobs)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -82,7 +98,7 @@ class Handler(BaseHTTPRequestHandler):
     # ---- one request ----
     def _serve(self, method: str) -> None:
         t0 = time.monotonic()
-        self._label, self._code, self._who, self._note = "unlisted", 0, "-", ""
+        self._label, self._code, self._who, self._note, self._via = "unlisted", 0, "-", "", ""
         try:
             self._dispatch(method)
         except (ConnectionError, socket.timeout):
@@ -98,7 +114,7 @@ class Handler(BaseHTTPRequestHandler):
                     pass
         finally:
             line = "%s %s %s %s %.2fs" % (method, self._label, self._code or "-", self._who, time.monotonic() - t0)
-            self.server.log((line + " " + self._note).rstrip())
+            self.server.log((line + " " + self._note + self._via).rstrip())
 
     def _dispatch(self, method: str) -> None:
         route = routes.match(method, self.path)
@@ -243,17 +259,24 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- the chat routes ----
     def _do_status(self, route, body, phone):
-        try:
-            up = self._ask("running", timeout=3)
-            tiiny = up.status == 200
-            up.close()
-        except upstream.UpstreamError:
-            tiiny = False
-        # ok means "configured" until Task 4 can say "answered": nothing is probed here.
-        minds = [{"name": m.name, "ok": True, "leavesHome": m.leaves_home, "think": bool(m.think),
-                  "speak": bool(m.speak), "music": m.kind in ("acestep", "singing")}
-                 for m in self.server.config.minds]
-        self._json(200, {"tiiny": tiiny, "kind": phone.kind, "minds": minds})
+        srv = self.server
+
+        def tiiny_up():
+            try:
+                up = self._ask("running", timeout=2)
+            except upstream.UpstreamError:
+                return False
+            try:
+                return up.status == 200
+            finally:
+                up.close()
+
+        # ok for a mind: it answered a quick check just now, or answered a request lately. All checks at once, 3 s at most.
+        tiiny, oks = srv.health.status(srv.config, tiiny_up)
+        minds_out = [{"name": m.name, "ok": ok, "leavesHome": m.leaves_home, "think": bool(m.think),
+                      "speak": bool(m.speak), "music": m.kind in ("acestep", "singing")}
+                     for m, ok in zip(srv.config.minds, oks)]
+        self._json(200, {"tiiny": tiiny, "kind": phone.kind, "minds": minds_out})
 
     def _do_speech(self, route, body, phone):
         try:
@@ -262,10 +285,64 @@ class Handler(BaseHTTPRequestHandler):
             return self._upstream_failed()
         self._relay(up)
 
+    # ---- jobs: work too long for one request ----
     def _do_jobs(self, route, body, phone):
-        self._json(501, {"error": "not built yet"})
+        srv = self.server
+        if self.command == "POST" and not route.args:
+            return self._start_song(body, phone)
+        if self.command != "GET" or not route.args:
+            return self._json(405, {"error": "not allowed"})
+        if len(route.args) == 2:
+            return self._job_file(route.args[0], phone)
+        got = srv.jobs.get(route.args[0], phone.key_hash)
+        if got is None:  # unknown, expired, or another phone's: the same answer
+            return self._json(404, {"error": "no such job"})
+        self._json(200, got)
 
-    _do_commands = _do_jobs
+    def _start_song(self, body, phone):
+        srv = self.server
+        try:
+            req = json.loads(body)
+        except (ValueError, RecursionError):
+            req = None
+        try:
+            song = songs.parse(req)
+        except ValueError as e:  # parse's messages are its own words, never the caller's
+            return self._json(400, {"error": str(e)})
+        allow = minds.clean_allow(self.headers.get("X-Allow"))
+        cfg, health = srv.config, srv.health
+
+        def work(report):
+            return songs.make(cfg, health, song, allow, report)
+
+        try:
+            ident = srv.jobs.start("song", work, phone.key_hash)
+        except Busy:
+            return self._json(429, {"error": "songs are waiting already; try again soon"}, [("Retry-After", "60")])
+        self._note = "job"
+        self._json(202, srv.jobs.get(ident, phone.key_hash))
+
+    def _job_file(self, ident, phone):
+        jobs = self.server.jobs
+        got = jobs.file(ident, phone.key_hash)
+        if got is None:
+            if jobs.state_of(ident, phone.key_hash) in ("queued", "making"):
+                return self._json(409, {"error": "not finished"})
+            return self._json(404, {"error": "no such file"})
+        try:
+            f = open(got[0], "rb")
+        except OSError:
+            return self._json(404, {"error": "no such file"})
+        with f:
+            self._head(200, got[1], os.fstat(f.fileno()).st_size, [("Cache-Control", "no-store")])
+            while True:
+                piece = f.read(65536)
+                if not piece:
+                    break
+                self.wfile.write(piece)
+
+    def _do_commands(self, route, body, phone):
+        self._json(501, {"error": "not built yet"})  # Task 18
 
     def _do_models(self, route, body, phone):
         self._tiiny_json("models")
@@ -302,12 +379,21 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {"error": "send a JSON object"})
         joined = req.get("stream") is not True  # OpenAI's default: no stream asked, one answer
         req["stream"] = True  # always: a silent Tiiny is kept alive by its stream, never by one long answer
+        allow, task = minds.clean_allow(self.headers.get("X-Allow")), minds.clean_task(self.headers.get("X-Task"))
         try:
-            up = self.server.open_chat(self.server, req)
+            up = self.server.open_chat(self.server, req, allow=allow, task=task, gone=self._gone)
+        except minds.Cancelled:  # the phone left while the gateway was choosing; whoever was asked has been let go
+            self._note = "hangup"
+            self.close_connection = True
+            return
         except upstream.UpstreamError:
             return self._upstream_failed()
         if up.status != 200:
             return self._relay(up)
+        mind = getattr(up, "mind", None)
+        if mind:
+            tried = getattr(up, "tried", None)
+            self._via = " via=%s%s" % (mind, " after " + ",".join(tried) if tried else "")
         try:
             self._stream(up, joined)
         finally:
@@ -323,11 +409,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def _stream(self, up: upstream.Upstream, joined: bool) -> None:
         srv = self.server
+        who = [("X-Mind", up.mind)] if getattr(up, "mind", None) else []  # headers go out once the answerer is chosen
         if joined:
-            self._head(200, "application/json", None)
+            self._head(200, "application/json", None, who)
         else:
             self._head(200, "text/event-stream; charset=utf-8", None,
-                       [("Cache-Control", "no-cache"), ("X-Accel-Buffering", "no")])
+                       [("Cache-Control", "no-cache"), ("X-Accel-Buffering", "no")] + who)
         pieces: "queue.Queue" = queue.Queue(maxsize=64)  # bounded: a phone that stops reading must not let it grow
         stop = threading.Event()
 

@@ -32,6 +32,8 @@ class Standin(ThreadingHTTPServer):
         self.no_finish = False  # end cleanly but with no finish_reason and no [DONE]
         self.error_event = None  # send this as an in-stream {"error": ...} event after the pieces
         self.speech = b"RIFF-pretend-audio"
+        self.refuse = None  # (code, object): answer a chat with this at once, as a busy or absent model would
+        self.music = None  # bytes the music route returns; None: no music model is loaded (503)
         self.lock = threading.Lock()
 
     def handle_error(self, request, client_address):
@@ -96,6 +98,8 @@ class _Handler(BaseHTTPRequestHandler):
                     "queues": {"inbound_events": 0}})
             if path == "/api/v1/models/":
                 return self._reply(200, {"object": "list", "data": [MODEL]})
+            if path == "/v1/models":
+                return self._reply(200, {"object": "list", "data": [{"id": "Pretend/Model-1"}]})
             if path == "/api/v1/models/running":
                 return self._reply(200, {"running": [MODEL["id"]], "pending": []})
             if path == "/api/v1/models/online_models":
@@ -106,7 +110,14 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._reply(200, [{"id": "tiinymusic", "status": "stopped", "compose_file": "services: {secret: x}"}])
         if self.command == "POST":
             if path == "/v1/chat/completions":
+                if srv.refuse:
+                    return self._reply(srv.refuse[0], srv.refuse[1])
                 return self._chat(body)
+            if path == "/v1/music/generate/wav":
+                if srv.music is None:
+                    return self._reply(503, {"error": {"message": "No suitable model is currently running.",
+                                                       "type": "service_unavailable"}})
+                return self._reply(200, raw=srv.music, ctype="audio/wav")
             if path == "/v1/audio/speech":
                 return self._reply(200, raw=srv.speech, ctype="audio/wav")
             if path.startswith("/api/v1/models/"):
@@ -166,3 +177,133 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _wait(self, seconds):
         threading.Event().wait(seconds)
+
+
+# ---- stand-ins for the other minds: ACE-Step's API and the singing door -----------------------------------------------
+def parse_multipart(content_type: str, body: bytes) -> dict:
+    """{field name: (file name or None, bytes)} from a multipart/form-data body."""
+    import email
+    msg = email.message_from_bytes(b"Content-Type: " + content_type.encode("latin-1") + b"\r\n\r\n" + body)
+    out = {}
+    for part in msg.get_payload() or []:
+        out[part.get_param("name", header="content-disposition")] = (
+            part.get_filename(), part.get_payload(decode=True))
+    return out
+
+
+class _Mini(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self, key: str):
+        super().__init__(("127.0.0.1", 0), _MiniHandler)
+        self.key = key
+        self.requests = []  # (method, path, headers lowercase, body)
+        self.lock = threading.Lock()
+
+    def handle_error(self, request, client_address):
+        pass
+
+    @property
+    def url(self) -> str:
+        return "http://127.0.0.1:%d" % self.server_address[1]
+
+    def stop(self) -> None:
+        self.shutdown()
+        self.server_close()
+
+    def answer(self, method, path, headers, body):  # (code, content type, bytes)
+        return 404, "application/json", b"{}"
+
+
+class _MiniHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *a):
+        pass
+
+    def _go(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(n) if n else b""
+        srv = self.server
+        headers = {k.lower(): v for k, v in self.headers.items()}
+        with srv.lock:
+            srv.requests.append((self.command, self.path, headers, body))
+        if self.path != "/health" and headers.get("authorization") != "Bearer " + srv.key:
+            code, ctype, data = 401, "application/json", b'{"error":"bad key"}'
+        else:
+            code, ctype, data = srv.answer(self.command, self.path, headers, body)
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    do_GET = do_POST = do_DELETE = _go
+
+
+def _j(code, obj):
+    return code, "application/json", json.dumps(obj).encode("utf-8")
+
+
+class AceStandin(_Mini):
+    """ACE-Step 1.5's API as docs/tiiny-api.md records it: /release_task, /query_result, /v1/audio."""
+
+    def __init__(self, key: str):
+        super().__init__(key)
+        self.polls_needed = 1
+        self.polls = 0
+        self.fail = False
+        self.audio = b"RIFF-ace-step-song"
+        self.forms = []  # the parsed multipart of each /release_task
+
+    def answer(self, method, path, headers, body):
+        if path == "/health":
+            return _j(200, {"data": {"status": "ok"}})
+        if method == "POST" and path == "/release_task":
+            self.forms.append(parse_multipart(headers.get("content-type", ""), body))
+            if self.fail:
+                return _j(500, {"error": "no"})
+            return _j(200, {"code": 200, "data": {"task_id": "task-1", "status": "queued"}})
+        if method == "POST" and path == "/query_result":
+            self.polls += 1
+            done = self.polls >= self.polls_needed
+            result = json.dumps([{"file": "/v1/audio?path=%2Ftmp%2Fsong.wav"}]) if done else "[]"
+            return _j(200, {"code": 200, "data": [{"task_id": "task-1", "status": 1 if done else 0, "result": result}]})
+        if method == "GET" and path.startswith("/v1/audio?path="):
+            return 200, "audio/wav", self.audio
+        return _j(404, {})
+
+
+class SingStandin(_Mini):
+    """The singing door (seer/singing): make, job, file (m4a), delete."""
+    JOB = "ab" * 16
+
+    def __init__(self, key: str):
+        super().__init__(key)
+        self.polls_needed = 1
+        self.polls = 0
+        self.fail = False
+        self.voice = b"m4a-pretend-voice"
+        self.deleted = False
+
+    def answer(self, method, path, headers, body):
+        if path == "/health":
+            return _j(200, {"error": "", "jobs": 0})
+        if method == "POST" and path == "/v1/sing/make":
+            return _j(202, {"job": self.JOB})
+        if method == "GET" and path == "/v1/sing/job/" + self.JOB:
+            self.polls += 1
+            state = "failed" if self.fail else ("done" if self.polls >= self.polls_needed else "making")
+            return _j(200, {"state": state, "error": "x" if self.fail else None, "seconds": 3.0, "job": self.JOB})
+        if method == "GET" and path == "/v1/sing/file/%s.m4a" % self.JOB:
+            return 200, "audio/mp4", self.voice
+        if method == "DELETE" and path == "/v1/sing/file/" + self.JOB:
+            self.deleted = True
+            return _j(200, {"gone": self.JOB})
+        return _j(404, {})
+
+
+def start_mini(server: _Mini) -> _Mini:
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
+    return server

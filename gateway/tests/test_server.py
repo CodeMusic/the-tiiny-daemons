@@ -13,6 +13,7 @@ import unittest
 import support  # noqa: F401
 from tiinygate import server, standin
 from tiinygate.config import Config, Mind
+from tiinygate.jobs import Jobs
 from tiinygate.phones import Phones
 
 
@@ -27,7 +28,7 @@ class Door(unittest.TestCase):
                       Mind("Song", "http://127.0.0.1:9", "mindkey", kind="acestep", leaves_home=True)]
         self.cfg = Config(tiiny_url=self.tiiny.url, tiiny_key=standin.KEY, port=0, minds=self.minds)
         self.log = []
-        self.gate = server.make(self.cfg, self.phones, log=self.log.append)
+        self.gate = server.make(self.cfg, self.phones, log=self.log.append, jobs=Jobs(os.path.join(self.tmp.name, "jobs")))
         threading.Thread(target=self.gate.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
         self.addCleanup(self._stop_gate)
         self.port = self.gate.server_address[1]
@@ -186,8 +187,8 @@ class Tiiny(Door):
         self.assertEqual(got["kind"], "owner")
         self.assertIs(got["tiiny"], True)
         self.assertEqual(got["minds"], [
-            {"name": "Home", "ok": True, "leavesHome": False, "think": True, "speak": False, "music": False},
-            {"name": "Song", "ok": True, "leavesHome": True, "think": False, "speak": False, "music": True}])
+            {"name": "Home", "ok": False, "leavesHome": False, "think": True, "speak": False, "music": False},
+            {"name": "Song", "ok": False, "leavesHome": True, "think": False, "speak": False, "music": True}])  # nobody home at :9
         self.assertNotIn("mindkey", json.dumps(got))
 
     def test_status_when_tiiny_is_down(self):
@@ -195,8 +196,7 @@ class Tiiny(Door):
         self.assertIs(self.jcall("GET", "/status", key=self.chat_key)[1]["tiiny"], False)
 
     def test_later_routes_answer_501(self):
-        for method, path in [("POST", "/jobs/song"), ("GET", "/jobs/j1"), ("GET", "/jobs/j1/file"),
-                             ("GET", "/commands"), ("POST", "/commands/c1/run")]:
+        for method, path in [("GET", "/commands"), ("POST", "/commands/c1/run")]:
             self.assertEqual(self.call(method, path, b"{}" if method == "POST" else None, key=self.chat_key)[0], 501, path)
             self.assertEqual(self.call(method, path, b"{}" if method == "POST" else None)[0], 401, path)
 
@@ -205,8 +205,10 @@ class Chat(Door):
     def chat(self, **req):
         c = self.conn()
         body = dict(model="x", messages=[{"role": "user", "content": "hi"}], **req)
+        # X-Allow: tiiny, so the Tiiny is the one target left and the gateway keeps the phone warm for it (with another
+        # mind to fall back to, the gateway holds the headers while it chooses: test_minds.py)
         c.request("POST", "/v1/chat/completions", body=json.dumps(body),
-                  headers={"Authorization": "Bearer " + self.chat_key})
+                  headers={"Authorization": "Bearer " + self.chat_key, "X-Allow": "tiiny"})
         return c.getresponse()
 
     def test_chat_streams(self):

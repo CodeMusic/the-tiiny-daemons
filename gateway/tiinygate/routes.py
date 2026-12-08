@@ -48,6 +48,7 @@ _UPSTREAM = {
     "agents": "/api/services",
     "connectors": "/v1/status",
     "running": "/api/v1/models/running",
+    "music": "/v1/music/generate/wav",  # only the gateway's own song jobs go here, never a phone's path
 }
 
 
@@ -66,7 +67,7 @@ def match(method: str, path: str) -> Optional[Route]:
     if method == "GET":
         m = _JOB.match(path)
         if m and JOB_ID.match(m.group(1)) and m.group(1) != "song":
-            return Route("chat", "jobs", (m.group(1),))
+            return Route("chat", "jobs", (m.group(1), "file") if m.group(2) else (m.group(1),))
     if method == "POST":
         m = _COMMAND_RUN.match(path)
         if m and COMMAND_ID.match(m.group(1)):
