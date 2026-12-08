@@ -4,8 +4,10 @@ import type { Daemon } from './catalog';
 
 const key = (daemon: Daemon): string => String(daemon.id); // a name may be changed, a number never is
 
+export const talksWith = (chats: Chats, daemon: Daemon): Thread[] => chats.threads('daemons', key(daemon));
+
 /** Null until something has been said in it. */
-export const talkWith = (chats: Chats, daemon: Daemon): Thread | null => chats.threads('daemons', key(daemon))[0] ?? null;
+export const talkWith = (chats: Chats, daemon: Daemon): Thread | null => talksWith(chats, daemon)[0] ?? null;
 
 /** The conversation to say something in, begun if need be. */
 export const beginTalk = (chats: Chats, daemon: Daemon, model: string): number =>

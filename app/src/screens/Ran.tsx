@@ -1,6 +1,6 @@
 // A command's bubble: how it is getting on, then what came back, shown as it is. Words from a command are only ever words: plain text,
 // with nothing in them to press. All words DRAFT.
-import { useEvent } from 'expo';
+import { useEvent, useEventListener } from 'expo';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { memo, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -10,11 +10,11 @@ import { runs } from '../commands/running';
 import type { Retelling, Run, Song } from '../store/chats';
 import { mediaUri } from '../store/media';
 import { themed } from '../theme/use';
-import { takeTurn } from '../voice/turn';
 import { Answer, Copy } from './Bubble';
 import { SongBubble } from './FullSong';
 import { Bar } from './parts';
-import { BROKEN, quiet, Sound } from './Sound';
+import { BROKEN, Sound } from './Sound';
+import { useTurn } from './useTurn';
 
 type Props = { text: string, run: Run, retold?: Retelling, song?: Song };
 
@@ -76,13 +76,19 @@ function Video({ uri }: { uri: string }) {
   const styles = useStyles();
   const player = useVideoPlayer(uri);
   const [begun, setBegun] = useState(false); // until then, iOS's own controls would be out of sight, and it would look like a picture
+  const turn = useTurn(player);
+  // However it was played: once begun, by iOS's own controls.
+  useEventListener(player, 'playingChange', ({ isPlaying }) => {
+    if (isPlaying) void turn.take();
+    else turn.done();
+  });
   const { status } = useEvent(player, 'statusChange', { status: player.status });
   if (status === 'error') return <Text style={styles.note}>{BROKEN}</Text>;
   return (
     <View>
       <VideoView player={player} style={styles.video} nativeControls={begun} contentFit="contain" allowsVideoFrameAnalysis={false} />
       {!begun && (
-        <Pressable style={styles.begin} accessibilityRole="button" accessibilityLabel="Play video" onPress={() => { setBegun(true); takeTurn(() => quiet(player)); player.play(); }}>
+        <Pressable style={styles.begin} accessibilityRole="button" accessibilityLabel="Play video" onPress={() => { setBegun(true); void turn.take().then(() => player.play()); }}>
           <Text style={styles.mark} allowFontScaling={false}>{'▶︎'}</Text>
         </Pressable>
       )}

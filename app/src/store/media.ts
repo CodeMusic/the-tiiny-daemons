@@ -35,9 +35,14 @@ export const mediaUri = (name: string): string => new File(sent, name).uri;
 
 const shared = new Directory(Paths.cache, 'shared');
 
+/** Clears away the last of those. */
+export function clearShared(): void {
+  if (shared.exists) shared.delete();
+}
+
 /** A copy of one of those, under a name fit for a person, to hand to another app. */
 export function namedCopy(name: string, as: string): string {
-  if (shared.exists) shared.delete();
+  clearShared();
   shared.create({ intermediates: true, idempotent: true });
   const words = as.replace(/[^\p{L}\p{N} '’,!-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 60).trim() || 'Song';
   const copy = new File(shared, `${words}.${name.split('.').at(-1)}`);

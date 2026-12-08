@@ -71,7 +71,7 @@ export function Chat(props: ChatProps) {
       <SpeaksHere value={speak}><Messages key={thread ?? 'new'} thread={thread} rounds={rounds} onRetry={retry} /></SpeaksHere>
       {thread !== null && <VoiceNotice gateway={props.gateway} settings={props.settings} daemon={null} up={props.up} />}
 
-      <Composer answering={answering} onSend={send} onStop={stop} />
+      <Composer at={() => `regular ${regular.id() ?? 'new'}`} answering={answering} onSend={send} onStop={stop} />
 
       <ThreadsSheet up={sheet === 'threads'} threads={threads} here={thread} onOpen={open} onDelete={remove} onClose={() => setSheet(null)} />
       <ModelSheet up={sheet === 'model'} {...model} onClose={() => setSheet(null)} />

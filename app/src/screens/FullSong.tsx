@@ -42,7 +42,8 @@ const asker: Asker = {
 type Asked = Parameters<Desk['open']>[0];
 
 /** Settling on a song with this daemon: what begins it, or null if it is thought better of, or can't be made yet. */
-export function useSongs(gateway: Gateway, settings: Settings, daemon: Daemon): { desk: Desk, settle: (asked: Asked) => Promise<BeginSong | null> } {
+export function useSongs(gateway: Gateway, settings: Settings, daemon: Daemon): { desk: Desk, settle: (asked: Asked) => Promise<BeginSong | null>, readying: boolean } {
+  const [readying, setReadying] = useState(false); // it is being found out what can sing
   const [desk] = useState(() => new Desk());
   const gone = useRef(false);
   useEffect(() => {
@@ -53,15 +54,21 @@ export function useSongs(gateway: Gateway, settings: Settings, daemon: Daemon): 
     };
   }, [desk]);
 
-  const settle = async (asked: Asked): Promise<BeginSong | null> => {
-    let makers = await makersAt(gateway, settings);
-    if (!makers.door && !makers.other) {
-      if (gone.current) return null;
-      const model = await stepsOf(gateway, keep, MUSIC_STEPS).press(settings, asker);
-      if (!model) return null;
-      makers = { door: false, other: true, model };
-    }
+  const ready = async () => {
+    const makers = await makersAt(gateway, settings);
+    if (makers.door || makers.other) return makers;
     if (gone.current) return null;
+    const told = () => setReadying(false); // whatever is asked, or said, is enough
+    const model = await stepsOf(gateway, keep, MUSIC_STEPS).press(settings, {
+      download: (size) => { told(); return asker.download(size); }, load: () => { told(); return asker.load(); }, owner: () => { told(); asker.owner(); },
+    });
+    return model ? { door: false, other: true, model } : null;
+  };
+
+  const settle = async (asked: Asked): Promise<BeginSong | null> => {
+    setReadying(true);
+    const makers = await ready().finally(() => setReadying(false));
+    if (!makers || gone.current) return null;
     desk.how = {
       check: (song) => check(daemon, song, makers),
       write: async (text, signal) => {
@@ -81,7 +88,19 @@ export function useSongs(gateway: Gateway, settings: Settings, daemon: Daemon): 
       runs.begin(thread, words, SONG_COMMAND.name, start, songOf(daemon, song, door));
     });
   };
-  return { desk, settle };
+  return { desk, settle, readying };
+}
+
+/** That a song has been heard asked for, until there is more to show. */
+export function SongReadying({ name }: { name: string }) {
+  const styles = useStyles();
+  const colour = useColour();
+  return (
+    <View style={styles.readying} accessible accessibilityLiveRegion="polite">
+      <ActivityIndicator color={colour.soft} />
+      <Text style={styles.note}>{`${name} is getting ready to sing…`}</Text>
+    </View>
+  );
 }
 
 /** Where its words are settled on. Over the chat, while they are. */
@@ -181,6 +200,7 @@ export function SongBubble({ song, run: { message, state, file, why } }: { song:
 
 const useStyles = themed((colour) => StyleSheet.create({
   inside: { padding: 20, gap: 18 },
+  readying: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 10, backgroundColor: colour.card, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colour.line },
   wait: { alignItems: 'center', gap: 14, paddingVertical: 60 },
   bubble: { gap: 10, backgroundColor: colour.card, borderRadius: 18, padding: 14 },
   kind: { fontSize: 13, fontWeight: '600', color: colour.soft },

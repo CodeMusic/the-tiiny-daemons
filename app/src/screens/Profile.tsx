@@ -52,15 +52,15 @@ export function ProfileSheet({ up, profile, onChange, onClose }: Props) {
   );
 }
 
-/** The person's picture, or the first letter of their name. */
-export function Picture({ name, person, size }: { name: string, person: string, size: number }) {
+/** The person's picture, or the first letter of their name. `quiet`: VoiceOver passes it by, as beside every line it is no news. */
+export function Picture({ name, person, size, quiet }: { name: string, person: string, size: number, quiet?: boolean }) {
   const styles = useStyles();
   const colour = useColour();
   const [broken, setBroken] = useState('');
   const round = { width: size, height: size, borderRadius: size / 2 };
-  if (name && name !== broken) return <Image accessibilityLabel="Your picture" source={{ uri: pictureUri(name) }} style={round} onError={() => setBroken(name)} />;
+  if (name && name !== broken) return <Image accessible={!quiet} accessibilityLabel={quiet ? undefined : 'Your picture'} source={{ uri: pictureUri(name) }} style={round} onError={() => setBroken(name)} />;
   return (
-    <View style={[styles.none, round]}>
+    <View style={[styles.none, round]} accessibilityElementsHidden>
       <Text style={{ fontSize: size / 2.4, color: colour.soft }} allowFontScaling={false}>{Array.from(person.trim())[0]?.toUpperCase() ?? '?'}</Text>
     </View>
   );

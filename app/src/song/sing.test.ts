@@ -132,6 +132,13 @@ describe('stopping', () => {
     expect(disk.size).toBe(0);
   });
 
+  it('stopped as it is made, having taken the sound from something that was being heard, lets go of it', async () => {
+    const sings = singer.sing(cub);
+    singer.stop();
+    await sings;
+    expect(log).toEqual(['end']);
+  });
+
   it('is done by something else taking the sound', async () => {
     playing = async () => { throw new CutOff('stopped'); };
     await singer.sing(cub);
@@ -182,7 +189,7 @@ describe("what can't be played", () => {
   it('is a song there is none of', async () => {
     const none = { ...cub, id: 9999 };
     await singer.sing(none);
-    expect([singer.failed(none.id), singer.doing(none.id), log]).toEqual([true, null, []]);
+    expect([singer.failed(none.id), singer.doing(none.id), log]).toEqual([true, null, ['end']]);
   });
 
   it('is said, until the next time, and is made afresh then', async () => {
@@ -197,7 +204,7 @@ describe("what can't be played", () => {
   it('is said if this phone has no room to keep it, and can be put away', async () => {
     singer = new Singer({ files: { ...files, make: (name) => ({ ...files.make(name), write: () => { throw new Error('full'); } }) }, sound, voice: async () => null });
     await singer.sing(cub);
-    expect([singer.failed(cub.id), log, disk.size]).toEqual([true, [], 0]);
+    expect([singer.failed(cub.id), log, disk.size]).toEqual([true, ['end'], 0]);
     singer.stop();
     expect(singer.failed(cub.id)).toBe(false);
   });

@@ -1,6 +1,6 @@
 // A daemon's own song: the button that plays it, and its words as it is sung. All words DRAFT.
-import { useSyncExternalStore } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import type { Daemon } from '../daemons/catalog';
 import { wordsOf } from '../song/own';
@@ -31,12 +31,21 @@ export function SingButton({ daemon, onAsk }: { daemon: Daemon, onAsk?: () => vo
   );
 }
 
+const MOST = 0.28; // of the screen's height
+
 /** The song's words, the one being sung marked, over the place to type. Only while it is sung. */
 export function SongWords({ daemon }: { daemon: Daemon }) {
   const styles = useStyles();
   const doing = useSyncExternalStore(singer.subscribe, () => singer.doing(daemon.id));
   const word = useSyncExternalStore(singer.subscribe, () => singer.word(daemon.id));
   const failed = useSyncExternalStore(singer.subscribe, () => singer.failed(daemon.id));
+  const { height } = useWindowDimensions();
+  const list = useRef<ScrollView>(null);
+  const size = useRef({ all: 0, seen: 0 }).current;
+  const part = word / Math.max(1, wordsOf(daemon).length);
+  useEffect(() => { // with big letters they are longer than there is room for: the one sung stays about the middle
+    if (size.all > size.seen) list.current?.scrollTo({ y: Math.min(size.all - size.seen, Math.max(0, part * size.all - size.seen / 2)) });
+  }, [part, size]);
   if (failed) {
     return (
       <View style={[styles.strip, styles.failed]}>
@@ -48,7 +57,10 @@ export function SongWords({ daemon }: { daemon: Daemon }) {
   if (!doing) return null;
   const words = wordsOf(daemon);
   return (
-    <View style={styles.strip}>
+    <ScrollView
+      ref={list} style={[styles.song, { maxHeight: height * MOST }]} contentContainerStyle={styles.in}
+      onLayout={({ nativeEvent: { layout } }) => { size.seen = layout.height; }} onContentSizeChange={(_, all) => { size.all = all; }}
+    >
       <Text style={styles.words} accessibilityLabel={sayable(words.join(' '))}>
         {words.map((w, i) => (
           <Text key={i}>
@@ -57,7 +69,7 @@ export function SongWords({ daemon }: { daemon: Daemon }) {
           </Text>
         ))}
       </Text>
-    </View>
+    </ScrollView>
   );
 }
 
@@ -69,6 +81,8 @@ const useStyles = themed((colour) => StyleSheet.create({
   note: { fontSize: 19, lineHeight: 22, color: colour.tint },
   label: { fontSize: 15, fontWeight: '600', color: colour.text },
   strip: { paddingHorizontal: 20, paddingVertical: 12, backgroundColor: colour.card, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colour.line },
+  song: { flexGrow: 0, flexShrink: 0, backgroundColor: colour.card, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colour.line },
+  in: { paddingHorizontal: 20, paddingVertical: 12 },
   failed: { flexDirection: 'row', alignItems: 'center', gap: 16 },
   wrong: { flex: 1, fontSize: 15, lineHeight: 20, color: colour.text },
   words: { fontSize: 18, lineHeight: 27, textAlign: 'center', color: colour.soft },

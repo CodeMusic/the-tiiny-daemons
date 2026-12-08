@@ -91,9 +91,12 @@ describe('lyricsIn', () => {
     ['Make a song:\nStyle: slow\nLyrics:\nroses', 'roses'],
     ['Sing this:\nTitle: Rain\nHere are the lyrics:\nroses', 'roses'],
     ['Lyrics:\nroses\nlyrics: la', 'roses\nlyrics: la'],
+    ['Sing this song: Rain\nLyrics:\na\nb', 'a\nb'],
+    ['Sing this song: Rain\n\nLyrics: a\nb', 'a\nb'],
+    ['sing me this song: Rain\nStyle: slow\nHere are the lyrics:\na\nb', 'a\nb'],
   ])('and "lyrics:" begins them, whatever came before: %j', (text, words) => expect(lyricsIn(text)).toBe(words));
 
-  it.each(['Sing this:', 'Sing me this:', 'sing:', 'with these words:', 'Make a song with the following words:', 'Make a song. It goes like this:'])('but not once they have begun: %s', (asks) => {
+  it.each(['Sing this:', 'Sing this song:', 'Sing me this:', 'sing:', 'with these words:', 'Make a song with the following words:', 'Make a song. It goes like this:'])('but not once they have begun: %s', (asks) => {
     expect(lyricsIn(`${asks}\nhello\nmy own\nlyrics:\nla`)).toBe('hello\nmy own\nlyrics:\nla');
   });
 

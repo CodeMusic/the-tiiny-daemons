@@ -57,6 +57,7 @@ export class Speaker {
   readonly #notes = new Map<number, string>(); // by message
   readonly #told = new Set<() => void>();
   #going: Going | null = null;
+  #mine: () => boolean = () => false; // whether it was the last to begin a sound, and hasn't let go of it
 
   constructor({ clips, voices, sound }: { clips: Clips, voices: Voices, sound: Sound }) {
     this.#clips = clips;
@@ -72,9 +73,8 @@ export class Speaker {
     this.#notes.delete(message.id);
     this.#tell();
     const passing: string[] = [];
-    let mine: (() => boolean) | null = null;
     const begin = async () => {
-      mine = takeTurn(() => this.#end(going));
+      this.#mine = takeTurn(() => this.#end(going));
       await this.#sound.begin().catch(() => {});
     };
     try {
@@ -84,7 +84,9 @@ export class Speaker {
     }
     this.#end(going);
     for (const file of passing) this.#clips.done(file);
-    if ((mine as (() => boolean) | null)?.() && !this.#going) this.#sound.end();
+    if (this.#going || !this.#mine()) return; // it is wanted yet, if only to be asked about; or it is something else's
+    this.#mine = () => false;
+    this.#sound.end();
   }
 
   stop(): void {

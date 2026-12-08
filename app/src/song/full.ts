@@ -44,6 +44,7 @@ const LYRICS = /\blyrics[ \t]*:\s*/gi;
 const LEAD = /(?:^|[.!?,;])[^\p{L}\p{N}]*(?:(?:with|in|use|using|here[’']?s|here (?:is|are)|these are|and|the|my|these)[ \t]+)*$/iu;
 // What gives the words themselves.
 const GIVES = /\b(?:sing(?: (?:me|us))?(?: (?:this|these|it)(?: song)?)?|like this|it goes|(?:these|this|the|my|with|in|following) (?:words|lines|verses?|text|poem))[ \t]*:(?=\s|$)/i;
+const TITLED = /\bsong[ \t]*:$/i; // what may have its title after it, on the same line
 const DETAIL = /^[ \t]*(?:title|style|genre|mood|tempo|key|voice)[ \t]*:.*$/gim;
 
 /** The words for a song, if they are in this: after "lyrics:", or three lines or more, less what asks for it. Just as they were. */
@@ -63,7 +64,8 @@ function heads(text: string, at: number, told: string): boolean {
   const gives = GIVES.exec(before);
   if (gives) {
     const since = before.slice(gives.index + gives[0].length);
-    const whole = told.includes('\n') ? since.replace(/[^\n]*$/, '') : since.replace(LEAD, '');
+    const untitled = TITLED.test(gives[0]) ? since.replace(/^[^\n]*\n/, '\n') : since;
+    const whole = told.includes('\n') ? untitled.replace(/[^\n]*$/, '') : untitled.replace(LEAD, '');
     if (WORD.test(whole.replace(DETAIL, ''))) return false;
   }
   return !WORD.test(before.slice(0, start)) || told.includes('\n') || LEAD.test(line);

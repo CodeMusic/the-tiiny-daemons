@@ -232,6 +232,24 @@ describe('one at a time', () => {
     expect(disk.size).toBeGreaterThan(0);
     expect(log.at(-1)).toBe('end');
   });
+  it('stopped for another, and "Not now" said to that: the sound is let go of', async () => {
+    playing = (_, signal) => pause(1000, signal);
+    const first = speak();
+    await pause(5);
+    const second = speak({ ready: async () => { await pause(20); return null; } }, say('Another.'));
+    await Promise.all([first, second]);
+    expect(log.filter((l) => l === 'end')).toEqual(['end']);
+    expect(log.at(-1)).toBe('end');
+  });
+  it('"Not now", and the sound being something else\'s by then, it is left alone', async () => {
+    playing = (_, signal) => pause(1000, signal);
+    const first = speak();
+    await pause(5);
+    takeTurn(() => {});
+    await speak({ ready: async () => null }, say('Another.'));
+    await first;
+    expect(log).not.toContain('end');
+  });
   it('stopped while it is being asked whether to get ready, it stays stopped', async () => {
     let go = (_: string) => {};
     const all = speak({ ready: () => new Promise((ok) => { go = ok; }) });

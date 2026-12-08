@@ -1,5 +1,5 @@
 // Choosing a daemon: all of them, by name or by type. All words DRAFT.
-import { memo, useCallback, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -20,6 +20,8 @@ export function Choose({ chosen, onChoose }: { chosen: Daemon | null, onChoose: 
   const [type, setType] = useState<string | null>(null);
   const { top } = useSafeAreaInsets();
   const shown = useMemo(() => search(words, type), [words, type]);
+  const list = useRef<FlatList<Daemon>>(null);
+  useEffect(() => { list.current?.scrollToOffset({ offset: 0, animated: false }); }, [shown]); // what fits best is at the top
   const choose = useCallback((daemon: Daemon) => {
     Keyboard.dismiss();
     onChoose(daemon);
@@ -43,7 +45,7 @@ export function Choose({ chosen, onChoose }: { chosen: Daemon | null, onChoose: 
         ))}
       </ScrollView>
       <FlatList
-        key={type} // a new list starts at its top
+        ref={list}
         data={shown}
         keyExtractor={(d) => String(d.id)}
         numColumns={ACROSS}

@@ -1,22 +1,30 @@
 // The SETTINGS tab. Everything is kept as it is changed. All words DRAFT.
-import { useEffect, useState } from 'react';
-import { Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useEffect, useMemo, useState } from 'react';
+import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import app from '../../app.json';
 import phoneMind from '../../modules/phone-mind';
+import { answers } from '../chat/running';
 import { nameOf } from '../chat/turns';
 import { PHONE_COMMANDS } from '../commands/run';
-import { daemonOf } from '../daemons/catalog';
+import { runs } from '../commands/running';
+import { daemonOf, type Daemon } from '../daemons/catalog';
+import { forgetTalk } from '../daemons/forget';
+import { talkWith } from '../daemons/talk';
 import type { Gateway, HomeCommand, Model } from '../net/gateway';
+import { chats, clips } from '../store/db';
+import { clearShared } from '../store/media';
 import type { Change, Settings } from '../store/settings';
 import { listOf } from '../tiiny/list';
 import { choices, stateOf, suggested, type Job } from '../tiiny/models';
 import { themed, useColour } from '../theme/use';
+import { hush } from '../voice/running';
 import { MindSettings } from './MindSettings';
 import { confirm, Line, Page, Section, Small, SwitchLine, Title } from './parts';
 import { Picture, ProfileSheet } from './Profile';
 import { Sheet } from './Sheet';
 import type { Home, Reach } from './useHome';
+import { useRounds } from './useTalk';
 import { VoiceSettings } from './VoiceSettings';
 
 const CODE = 'https://github.com/CodeMusic/the-tiiny-daemons';
@@ -94,6 +102,8 @@ export function SettingsTab({ gateway, settings, home, commands, up, onChange, o
         </Section>
       )}
 
+      {settings.daemons && daemon && <Talk daemon={daemon} />}
+
       <Away away={away} home={home} onChange={onChange} />
 
       <Commands home={commands} off={settings.commandsOff} onChange={onChange} />
@@ -136,6 +146,28 @@ function useModelsOnce(gateway: Gateway, up: boolean): Model[] | null {
   const [models, setModels] = useState(list.now().models);
   useEffect(() => { if (up) list.fresh().then(setModels, () => setModels(list.now().models)); }, [list, up]);
   return models;
+}
+
+/** The conversation with the daemon being talked with, to delete. */
+function Talk({ daemon }: { daemon: Daemon }) {
+  const rounds = useRounds();
+  const talk = useMemo(() => talkWith(chats, daemon), [daemon, rounds]);
+  if (!talk) return null;
+  const remove = async () => {
+    const what = `Everything you and ${daemon.name} have said goes from this iPhone, with what it spoke aloud, its songs for you, and anything your commands sent there. Its personality and moods stay.`;
+    if (!await confirm('Delete this conversation?', what, 'Delete', true)) return;
+    try {
+      forgetTalk(daemon, { chats, answers, runs, clips, hush });
+      clearShared();
+    } catch {
+      Alert.alert('Not deleted', "This iPhone couldn't delete that. Try again in a while.");
+    }
+  };
+  return (
+    <Section title="Conversation">
+      <Line first link bad name={`Delete your conversation with ${daemon.name}`} onPress={remove} />
+    </Section>
+  );
 }
 
 function Away({ away, home, onChange }: { away: Settings['away'], home: Home, onChange: Props['onChange'] }) {

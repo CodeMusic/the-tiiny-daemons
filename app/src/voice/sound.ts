@@ -7,13 +7,19 @@ import { CutOff } from '../net/sse';
 import type { Sound } from './speak';
 import { sayable } from './words';
 
+/** The sound is wanted: it is heard with the ring switch on silent, and what else is playing waits. */
+export const soundOn = (): Promise<void> => setAudioModeAsync({ playsInSilentMode: true, interruptionMode: 'doNotMix' });
+
+/** It isn't any more: what was playing before may go on. */
+export const soundOff = (): void => { setIsAudioActiveAsync(false).catch(() => {}); };
+
 const LOAD_MS = 8_000; // it is on this phone: longer, and it can't be played
 const NEAR_S = 0.4; // this close to its end, paused is ended
 
 /** `uriOf` says where a file is. */
 export const soundOf = (uriOf: (file: string) => string): Sound => ({
-  begin: () => setAudioModeAsync({ playsInSilentMode: true, interruptionMode: 'doNotMix' }),
-  end: () => { setIsAudioActiveAsync(false).catch(() => {}); }, // what was playing before may go on
+  begin: soundOn,
+  end: soundOff,
 
   play: (file, signal, at) => new Promise((ok, fail) => {
     if (signal.aborted) return fail(new CutOff('stopped'));

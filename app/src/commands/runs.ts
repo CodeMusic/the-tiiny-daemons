@@ -125,6 +125,7 @@ export class Runs {
     const files = this.#chats.runs(thread).map((r) => r.file).filter(Boolean);
     this.#chats.deleteThread(thread);
     for (const file of files) this.#files.remove(file);
+    this.#round();
   }
 
   /** Clears away files that came to nothing: the app was closed as one arrived, or as a conversation was deleted. */

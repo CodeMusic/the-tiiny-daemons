@@ -48,12 +48,10 @@ export class Singer {
     const mine = takeTurn(() => this.#end(going));
     this.#going = going;
     this.#tell();
-    let begun = false;
     try {
       const song = ownSong(daemon);
       if (!song) throw new Error('it has no song');
       const file = await this.#file(daemon, song, signal);
-      begun = true;
       await sound.begin().catch(() => {});
       if (signal.aborted) throw new CutOff('stopped');
       going.doing = 'singing';
@@ -67,7 +65,7 @@ export class Singer {
     }
     this.#end(going);
     if (!this.#kept.has(daemon.id) && this.#going?.daemon !== daemon.id) this.#forget(daemon.id); // it was for this once
-    if (begun && mine() && !this.#going) sound.end();
+    if (mine() && !this.#going) sound.end(); // though it never began: it may have been taken from something that did
   }
 
   /** Stops; and no more is said of one that couldn't be played. */

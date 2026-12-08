@@ -113,10 +113,10 @@ export function Section({ title, note, children }: { title: string, note?: strin
   );
 }
 
-type LineProps = { name: string, note?: string, first?: boolean, good?: boolean, link?: boolean, onPress?: () => void };
+type LineProps = { name: string, note?: string, first?: boolean, good?: boolean, link?: boolean, bad?: boolean, onPress?: () => void };
 
 /** One row: something to read, or to press. */
-export function Line({ name, note, first, good, link, onPress }: LineProps) {
+export function Line({ name, note, first, good, link, bad, onPress }: LineProps) {
   const styles = useStyles();
   const colour = useColour();
   return (
@@ -124,7 +124,7 @@ export function Line({ name, note, first, good, link, onPress }: LineProps) {
       accessibilityRole={onPress ? 'button' : 'text'} accessibilityLabel={note ? `${name}, ${note}` : name} disabled={!onPress} onPress={onPress}
       style={({ pressed }) => [styles.row, !first && styles.rowLine, pressed && styles.faded]}
     >
-      <Text style={[styles.rowName, link && styles.plainText]}>{name}</Text>
+      <Text style={[styles.rowName, link && styles.plainText, bad && { color: colour.bad }]}>{name}</Text>
       {note && <Text style={[styles.rowNote, styles.rowEnd, good && { color: colour.good }]} numberOfLines={2}>{note}</Text>}
       {onPress && !link && <Text style={styles.rowMore}>{'›'}</Text>}
     </Pressable>

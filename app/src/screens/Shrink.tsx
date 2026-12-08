@@ -14,7 +14,7 @@ const boxOf = (view: View | null, tell: (box: Box) => void) => view?.measureInWi
 
 /**
  * `begin` as the first thing is said. From then until `going` is null: `place` goes round the picture it is to become, and hides it,
- * and `going` goes over everything.
+ * and `going` goes under what is said, over whatever else there is.
  */
 export function useShrink(daemon: Daemon, all: RefObject<View | null>, big: RefObject<View | null>) {
   const [from, setFrom] = useState<Box | null>(null);

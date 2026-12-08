@@ -16,7 +16,7 @@ import { hush } from '../voice/running';
 import { ModelButton, ModelMissing, ModelSheet } from './ChatSheets';
 import { Composer } from './Composer';
 import { FacesHere, type Faces } from './faces';
-import { SongSheet, useSongs } from './FullSong';
+import { SongReadying, SongSheet, useSongs } from './FullSong';
 import { Meet } from './Meet';
 import { Messages } from './Messages';
 import { Picture } from './Profile';
@@ -44,7 +44,7 @@ export function DaemonChat({ daemon, onLeave, ...props }: ChatProps & { daemon: 
   const big = useRef<View>(null);
   const shrink = useShrink(daemon, all, big);
 
-  const { desk, settle } = useSongs(props.gateway, props.settings, daemon);
+  const { desk, settle, readying } = useSongs(props.gateway, props.settings, daemon);
 
   const { answering, send, stop, retry, model } = useTalk({
     ...props, thread, daemon: daemon.name, gate: gateOf(daemon),
@@ -86,8 +86,8 @@ export function DaemonChat({ daemon, onLeave, ...props }: ChatProps & { daemon: 
 
   const { place } = shrink;
   const faces = useMemo((): Faces => ({
-    mine: <Picture name={profile.picture} person={profile.name} size={FACE} />,
-    theirs: place(<Sprite daemon={daemon} size={FACE} accessible accessibilityRole="image" accessibilityLabel={daemon.name} />),
+    mine: <Picture quiet name={profile.picture} person={profile.name} size={FACE} />,
+    theirs: place(<Sprite daemon={daemon} size={FACE} />),
     size: FACE,
   }), [daemon, profile.picture, profile.name, place]);
 
@@ -98,6 +98,7 @@ export function DaemonChat({ daemon, onLeave, ...props }: ChatProps & { daemon: 
 
   return (
     <View ref={all} collapsable={false} style={styles.all}>
+      {shrink.going /* under what is said, so that none of it is hidden */}
       <KeyboardAvoidingView behavior="padding" style={styles.all}>
         <View style={[styles.head, { paddingTop: top + 4 }]}>
           <Pressable style={({ pressed }) => [styles.back, pressed && styles.pressed]} accessibilityRole="button" accessibilityLabel={`${daemon.name}. Choose another daemon`} hitSlop={6} onPress={onLeave}>
@@ -116,11 +117,11 @@ export function DaemonChat({ daemon, onLeave, ...props }: ChatProps & { daemon: 
         {thread !== null && <VoiceNotice gateway={props.gateway} settings={props.settings} daemon={daemon} up={props.up} />}
         <MusicNotice gateway={props.gateway} settings={props.settings} name={daemon.name} up={props.up} />
         {thread !== null && <SongWords daemon={daemon} />}
-        <Composer answering={answering} hint={thread === null ? `Say hello to ${daemon.name}` : 'Message'} onSend={send} onStop={stop} />
+        {readying && <SongReadying name={daemon.name} />}
+        <Composer at={() => `daemon ${daemon.id}`} answering={answering} hint={thread === null ? `Say hello to ${daemon.name}` : 'Message'} onSend={send} onStop={stop} />
         <SongSheet desk={desk} daemon={daemon} />
         <ModelSheet up={choosing} {...model} onClose={() => setChoosing(false)} />
       </KeyboardAvoidingView>
-      {shrink.going}
     </View>
   );
 }

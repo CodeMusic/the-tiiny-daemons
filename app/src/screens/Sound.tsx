@@ -1,24 +1,27 @@
 // A sound in a bubble: play, pause, and how far through. All words DRAFT.
-import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import { useEffect } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { themed } from '../theme/use';
-import { hush } from '../voice/running';
-import { takeTurn } from '../voice/turn';
 import { Action } from './Bubble';
 import { Bar } from './parts';
+import { useTurn } from './useTurn';
 
 export const BROKEN = "This couldn't be shown.";
 
 export function Sound({ uri }: { uri: string }) {
   const styles = useStyles();
   const player = useAudioPlayer(uri);
-  const { playing, currentTime, duration, error } = useAudioPlayerStatus(player);
+  const { playing, currentTime, duration, error, didJustFinish } = useAudioPlayerStatus(player);
+  const turn = useTurn(player);
+  useEffect(() => { if (didJustFinish) turn.done(); }, [didJustFinish, turn]);
   const press = async () => {
-    if (playing) return player.pause();
-    hush(); // not only what is heard, but what is being made to be
-    takeTurn(() => quiet(player));
-    await setAudioModeAsync({ playsInSilentMode: true }).catch(() => {}); // it was asked for
+    if (playing) {
+      player.pause();
+      return turn.done();
+    }
+    await turn.take();
     if (duration && currentTime >= duration - 0.1) await player.seekTo(0).catch(() => {});
     player.play();
   };
@@ -30,15 +33,6 @@ export function Sound({ uri }: { uri: string }) {
       <Text style={styles.time}>{clock(playing || currentTime ? currentTime : duration)}</Text>
     </View>
   );
-}
-
-/** Pauses it, unless it has gone already. */
-export function quiet(player: { pause(): void }): void {
-  try {
-    player.pause();
-  } catch {
-    // a player ends with its bubble
-  }
 }
 
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;

@@ -252,6 +252,10 @@ describe('only words a person typed', () => {
     expect(holding(/<Composer\b/)).toEqual(['screens/Chat.tsx', 'screens/DaemonChat.tsx']);
   });
 
+  it('are kept, unsent, by that box alone', () => {
+    expect(holding(/\bnew Drafts\b|commands\/drafts'/)).toEqual(['screens/Composer.tsx']);
+  });
+
   it('are out of reach of whatever deals with answers', () => {
     expect(holding(/commands\/runs?'/).filter((f) => /^(chat|minds)\//.test(f))).toEqual([]);
   });
