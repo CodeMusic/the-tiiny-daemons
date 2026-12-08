@@ -1,0 +1,25 @@
+{
+  "name": "tiiny-daemons-app",
+  "version": "0.1.0",
+  "private": true,
+  "main": "index.ts",
+  "scripts": {
+    "start": "expo start",
+    "ios": "expo run:ios",
+    "test": "vitest run",
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "expo": "~57.0.34",
+    "expo-secure-store": "~57.0.4",
+    "expo-sqlite": "~57.0.7",
+    "react": "19.2.3",
+    "react-native": "0.86.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/react": "~19.2.2",
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "expo": {
+    "name": "Tiiny Daemons",
+    "slug": "tiiny-daemons",
+    "version": "0.1.0",
+    "platforms": ["ios"],
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "bundleIdentifier": "com.codemusic.tiinydaemons",
+      "appleTeamId": "DR37K85CJL",
+      "supportsTablet": false,
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSLocalNetworkUsageDescription": "To reach the gateway on your home computer, when you give an address at home.",
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": false,
+          "NSAllowsLocalNetworking": true,
+          "NSExceptionDomains": {
+            "100.64.0.0/10": { "NSExceptionAllowsInsecureHTTPLoads": true }
+          }
+        }
+      }
+    },
+    "plugins": ["./plugins/withScenes", ["expo-secure-store", { "faceIDPermission": false }], "expo-sqlite"]
+  }
+}

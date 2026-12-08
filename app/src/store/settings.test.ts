@@ -1,0 +1,56 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { defaultSettings, loadSettings, saveSettings, type Keep } from './settings';
+
+let kept: Map<string, string>;
+let keep: Keep;
+beforeEach(() => {
+  kept = new Map();
+  keep = { get: (k) => kept.get(k) ?? null, set: (k, v) => void kept.set(k, v) };
+});
+
+describe('settings', () => {
+  it('start as the design says', () => {
+    expect(loadSettings(keep)).toEqual({
+      url: '', kind: null, daemons: false,
+      models: { large: '', quick: '', voice: '', music: '' },
+      instructions: '', profile: { name: '', picture: '', about: '' },
+      away: { home: true, world: false, phone: true },
+      mind: { strength: 1, returnHours: 4, ruminate: true, maxRounds: 3, drift: true, driftHours: 6, driftMost: 4 },
+    });
+  });
+
+  it('come back as they were kept', () => {
+    const s = defaultSettings();
+    s.url = 'https://a.example';
+    s.kind = 'chat';
+    s.daemons = true;
+    s.away.world = true;
+    saveSettings(keep, s);
+    expect(loadSettings(keep)).toEqual(s);
+  });
+
+  it('kept by an older build, they gain what is new', () => {
+    kept.set('settings', JSON.stringify({ url: 'https://a.example', away: { home: false } }));
+    const s = loadSettings(keep);
+    expect(s.url).toBe('https://a.example');
+    expect(s.away).toEqual({ home: false, world: false, phone: true });
+    expect(s.mind.returnHours).toBe(4);
+  });
+
+  it('damaged, they start again rather than stop the app', () => {
+    for (const bad of ['{', 'null', '[]', '7', '{"away":null,"url":5,"kind":"king","mind":{"strength":"x"}}']) {
+      kept.set('settings', bad);
+      expect(loadSettings(keep), bad).toEqual(defaultSettings());
+    }
+  });
+
+  it('keep no key, whatever they are handed', () => {
+    saveSettings(keep, { ...defaultSettings(), key: 'secret-key' } as never);
+    expect([...kept.values()].join()).not.toContain('secret-key');
+  });
+
+  it('one set of defaults is not another', () => {
+    defaultSettings().away.home = false;
+    expect(defaultSettings().away.home).toBe(true);
+  });
+});

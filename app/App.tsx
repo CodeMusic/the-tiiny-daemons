@@ -1,0 +1,100 @@
+// Which screen is showing: Connect until this phone is paired, "Do you play DAEMONS?" once, then home.
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { StatusBar, View } from 'react-native';
+
+import { Gateway } from './src/net/gateway';
+import { AskDaemons } from './src/screens/AskDaemons';
+import { Connect, type Paired } from './src/screens/Connect';
+import { Home } from './src/screens/Home';
+import { keep } from './src/store/db';
+import { forgetKey, loadKey, saveKey } from './src/store/key';
+import { loadSettings, saveSettings, type Settings } from './src/store/settings';
+import { colour } from './src/theme/theme';
+
+const ASKED = 'asked-daemons';
+const REVOKED = 'Your gateway no longer knows this phone. Make a new code on your home computer, and pair it again.'; // DRAFT
+
+export default function App() {
+  const [settings, setSettings] = useState(() => loadSettings(keep));
+  const [asked, setAsked] = useState(() => keep.get(ASKED) === 'yes');
+  const [gateway, setGateway] = useState<Gateway | null>(null);
+  const [ready, setReady] = useState(false);
+  const [pairing, setPairing] = useState(false); // Connect stays up until it is done with, though a gateway is there by then
+  const [notice, setNotice] = useState<string | null>(null);
+  const [revokes, setRevokes] = useState(0);
+  const current = useRef<Gateway | null>(null);
+
+  const change = (part: Partial<Settings>) => {
+    const next = { ...loadSettings(keep), ...part };
+    saveSettings(keep, next);
+    setSettings(next);
+  };
+
+  const open = useCallback((url: string, key: string): Gateway => {
+    const use = (g: Gateway | null) => {
+      current.current = g;
+      setGateway(g);
+    };
+    const made: Gateway = new Gateway(url, key, {
+      onRevoked: () => {
+        if (current.current !== made) return; // an old pairing's last words must not undo a new one
+        use(null);
+        forgetKey().catch(() => {});
+        setNotice(REVOKED);
+        setPairing(true);
+        setRevokes((n) => n + 1);
+      },
+    });
+    use(made);
+    return made;
+  }, []);
+
+  useEffect(() => {
+    const { url } = loadSettings(keep);
+    loadKey()
+      .then((key) => {
+        if (url && key) open(url, key);
+      })
+      .catch(() => {}) // a keychain that can't be read: pair again
+      .finally(() => setReady(true));
+  }, [open]);
+
+  const paired = async ({ url, key, kind }: Paired): Promise<Gateway> => {
+    setPairing(true);
+    await forgetKey(); // first, so that one gateway's key can never be sent to another's address
+    change({ url, kind });
+    await saveKey(key);
+    setNotice(null);
+    return open(url, key);
+  };
+
+  const answered = (daemons: boolean) => {
+    change({ daemons });
+    keep.set(ASKED, 'yes');
+    setAsked(true);
+  };
+
+  let screen = null;
+  if (ready && (pairing || !gateway)) {
+    screen = (
+      <Connect
+        key={revokes} // cut off while it says Connected, it starts again
+        address={settings.url}
+        notice={notice}
+        onPaired={paired}
+        onDone={() => setPairing(false)}
+        onCancel={gateway ? () => setPairing(false) : null}
+      />
+    );
+  } else if (ready && gateway && !asked) {
+    screen = <AskDaemons onAnswer={answered} />;
+  } else if (ready && gateway) {
+    screen = <Home gateway={gateway} daemons={settings.daemons} onPairAgain={() => setPairing(true)} />;
+  }
+  return (
+    <View style={{ flex: 1, backgroundColor: colour.page }}>
+      <StatusBar barStyle="default" />
+      {screen}
+    </View>
+  );
+}

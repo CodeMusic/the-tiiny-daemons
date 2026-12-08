@@ -1,0 +1,46 @@
+# Tiiny Daemons, the app
+
+An unofficial iPhone app for the Tiiny Pocket. Expo 57, React Native 0.86, TypeScript; iOS only.
+
+You need a Mac with Xcode (with an iOS simulator), Node 22 and CocoaPods, and about 10 GB free.
+
+```sh
+cd app
+npm ci
+npm test           # the pure code under src/
+npm run check      # the types
+```
+
+## Run it in the simulator
+
+```sh
+npx expo prebuild -p ios      # makes app/ios from app.json; never edit it or commit it
+npx expo run:ios              # builds, installs and starts it, with Metro
+```
+
+With no Tiiny at hand, start a pretend one in another window, and type the address and code it shows into the app
+(in the simulator, the address is `localhost:4710`):
+
+```sh
+cd gateway
+python3 -m tiinygate demo
+```
+
+## Build one that carries its own JavaScript
+
+```sh
+npx expo prebuild -p ios
+cd ios
+xcodebuild -workspace TiinyDaemons.xcworkspace -scheme TiinyDaemons -configuration Release \
+  -sdk iphonesimulator -destination "id=SIMULATOR-ID" -derivedDataPath /tmp/tiiny-build ONLY_ACTIVE_ARCH=YES
+xcrun simctl install SIMULATOR-ID /tmp/tiiny-build/Build/Products/Release-iphonesimulator/TiinyDaemons.app
+xcrun simctl launch SIMULATOR-ID com.codemusic.tiinydaemons
+```
+
+`xcrun simctl list devices` shows the simulator ids. If CocoaPods complains of its locale, put `LANG=en_US.UTF-8` first.
+
+## Worth knowing
+
+- `plugins/withScenes.js` is what lets the app start when built with the iOS 27 SDK.
+- This phone's key to the gateway is in the keychain only (`src/store/key.ts`). Everything else is in SQLite on the phone.
+- Plain http works for home addresses only: `src/net/address.ts` says which, and app.json tells iOS the same.
