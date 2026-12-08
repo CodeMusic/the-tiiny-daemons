@@ -1,0 +1,416 @@
+"""The gateway's HTTP door: listed routes only, the Tiiny's key swapped in, chat streamed both ways."""
+from __future__ import annotations
+
+import json
+import queue
+import select
+import socket
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Optional
+
+from . import routes, upstream
+from .config import Config
+from .phones import Limiter, Phones
+
+VERSION = 1
+MAX_BODY = 16 * 1024 * 1024
+PAIR_BODY = 8 * 1024
+KEEPALIVE_S = 15
+POLL_S = 0.5
+CONNECTOR_HOST = "connector.api.tiiny"
+PAIRING = "pairing"  # one name for every caller: they all arrive from the tunnel, and Limiter never forgets a name
+
+
+def default_log(line: str) -> None:
+    sys.stderr.write(line + "\n")
+    sys.stderr.flush()
+
+
+def open_chat(server, request: dict) -> upstream.Upstream:
+    """Where a chat request goes. Task 4 replaces this with minds.run(targets, request, first_byte_s=20)."""
+    cfg = server.config
+    return upstream.ask(cfg.tiiny_url, cfg.tiiny_key, "POST", routes.upstream_path(routes.Route("chat", "chat")),
+                        json.dumps(request).encode("utf-8"), timeout=60)
+
+
+class Gateway(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self, config: Config, phones: Phones, log=None, limiter: Optional[Limiter] = None):
+        super().__init__(("127.0.0.1", config.port), Handler)
+        self.config = config
+        self.phones = phones
+        self.limiter = limiter or Limiter()
+        self.log = log or default_log
+        self.keepalive_s = KEEPALIVE_S
+        self.poll_s = POLL_S
+        self.open_chat = open_chat  # the seam for Task 4
+
+    def handle_error(self, request, client_address):
+        # No traceback, and nothing from the exception's text: only what kind it was.
+        kind = sys.exc_info()[0]
+        if kind is not None and not issubclass(kind, (ConnectionError, socket.timeout)):
+            self.log("error %s" % kind.__name__)
+
+
+def make(config: Config, phones: Phones, log=None, limiter: Optional[Limiter] = None) -> Gateway:
+    return Gateway(config, phones, log=log, limiter=limiter)
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "tiiny-daemons"
+    sys_version = ""
+
+    # Nothing the library would log (it prints request lines, which can hold anything): one line of ours instead.
+    def log_message(self, *args):
+        pass
+
+    def log_request(self, *args):
+        pass
+
+    def _method(self):
+        self._serve(self.command)
+
+    do_GET = do_POST = do_DELETE = do_PUT = do_PATCH = do_HEAD = do_OPTIONS = _method
+
+    # ---- one request ----
+    def _serve(self, method: str) -> None:
+        t0 = time.monotonic()
+        self._label, self._code, self._who, self._note = "unlisted", 0, "-", ""
+        try:
+            self._dispatch(method)
+        except (ConnectionError, socket.timeout):
+            self._note = "hangup"
+            self.close_connection = True
+        except Exception as e:
+            self._note = "error %s" % type(e).__name__
+            self.close_connection = True
+            if not self._code:
+                try:
+                    self._json(500, {"error": "gateway error"})
+                except OSError:
+                    pass
+        finally:
+            line = "%s %s %s %s %.2fs" % (method, self._label, self._code or "-", self._who, time.monotonic() - t0)
+            self.server.log((line + " " + self._note).rstrip())
+
+    def _dispatch(self, method: str) -> None:
+        route = routes.match(method, self.path)
+        if route is None:
+            self.close_connection = True
+            return self._json(404, {"error": "not found"})
+        self._label = route.name
+        phone = None
+        if route.kind != "open":
+            try:
+                phone = self.server.phones.check(self._bearer())
+            except Exception as e:  # unreadable phone list: nobody gets in
+                self._note = "phones unreadable (%s)" % type(e).__name__
+                self.close_connection = True
+                return self._json(503, {"error": "gateway cannot check phones"})
+            if phone is None:
+                self.close_connection = True
+                return self._json(401, {"error": "no valid key"})
+            self._who = phone.kind
+            if route.kind == "owner" and phone.kind != "owner":
+                self.close_connection = True
+                return self._json(403, {"error": "owner phones only"})
+        body = self._body(PAIR_BODY if route.name == "pair" else MAX_BODY)
+        if body is None:
+            return
+        getattr(self, "_do_" + route.name, self._model_action)(route, body, phone)
+
+    def _bearer(self) -> str:
+        head = self.headers.get("Authorization", "")
+        scheme, _, key = head.partition(" ")
+        key = key.strip()
+        return key if scheme.lower() == "bearer" and 0 < len(key) <= 200 else ""
+
+    def _body(self, limit: int) -> Optional[bytes]:
+        """The request body, or None after answering 4xx (and hanging up, since the body is left unread)."""
+        if self.headers.get("Transfer-Encoding"):
+            self.close_connection = True
+            self._json(411, {"error": "send a Content-Length"})
+            return None
+        raw = self.headers.get("Content-Length", "0")
+        if not raw.isdigit():
+            self.close_connection = True
+            self._json(400, {"error": "bad Content-Length"})
+            return None
+        n = int(raw)
+        if n > limit:
+            self.close_connection = True
+            self._json(413, {"error": "body too large"})
+            return None
+        data = self.rfile.read(n) if n else b""
+        if len(data) != n:
+            raise ConnectionError("short body")
+        return data
+
+    # ---- replying ----
+    def _head(self, code: int, ctype: str, length: Optional[int], extra=()) -> None:
+        self._code = code
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        if length is not None:
+            self.send_header("Content-Length", str(length))
+        else:
+            self.send_header("Connection", "close")
+            self.close_connection = True
+        for k, v in extra:
+            self.send_header(k, v)
+        if self.close_connection and length is not None:
+            self.send_header("Connection", "close")
+        self.end_headers()
+
+    def _json(self, code: int, obj, extra=()) -> None:
+        data = json.dumps(obj).encode("utf-8")
+        self._head(code, "application/json", len(data), extra)
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
+    def _upstream_failed(self) -> None:
+        self._json(502, {"error": "the Tiiny did not answer"})
+
+    def _ask(self, route_name: str, method="GET", body=None, timeout=30, host=None, path=None):
+        cfg = self.server.config
+        return upstream.ask(cfg.tiiny_url, cfg.tiiny_key, method, path or routes.upstream_path(routes.Route("chat", route_name)),
+                            body, timeout=timeout, host=host)
+
+    def _relay(self, up: upstream.Upstream) -> None:
+        """Hand the Tiiny's answer to the phone as it arrives; status and content type, nothing else of its headers."""
+        if up.status in (401, 403):  # the gateway's own key was refused: not something the phone can mend
+            up.close()
+            return self._upstream_failed()
+        try:
+            self._head(up.status, up.content_type, up.length)
+            while True:
+                piece = up.read()
+                if not piece:
+                    break
+                self.wfile.write(piece)
+        except upstream.UpstreamError:
+            self.close_connection = True
+        finally:
+            up.close()
+
+    def _tiiny_json(self, route_name: str, shape=None, path=None, method="GET", host=None):
+        """A small answer from the Tiiny, optionally reshaped; unreachable is 502, unreadable is 502."""
+        try:
+            up = self._ask(route_name, method=method, host=host, path=path)
+        except upstream.UpstreamError:
+            return self._upstream_failed()
+        if shape is None or up.status != 200:
+            return self._relay(up)
+        try:
+            data = shape(json.loads(up.read_all(8 * 1024 * 1024)))
+        except (upstream.UpstreamError, ValueError, AttributeError, TypeError):
+            return self._upstream_failed()
+        finally:
+            up.close()
+        self._json(200, data)
+
+    # ---- the open routes ----
+    def _do_health(self, route, body, phone):
+        self._json(200, {"gateway": "tiiny-daemons", "version": VERSION})
+
+    def _do_pair(self, route, body, phone):
+        srv = self.server
+        if not srv.limiter.ok(PAIRING):
+            return self._json(429, {"error": "too many wrong codes; wait a while"}, [("Retry-After", "600")])
+        try:
+            req = json.loads(body)
+            code, name = req["code"], req.get("name", "")
+            if not isinstance(code, str) or not isinstance(name, str):
+                raise ValueError
+        except (ValueError, KeyError, TypeError):
+            return self._json(400, {"error": "send {code, name}"})
+        try:
+            got = srv.phones.pair(code, name)
+        except Exception as e:
+            self._note = "phones unreadable (%s)" % type(e).__name__
+            return self._json(503, {"error": "gateway cannot pair now"})
+        if got is None:
+            srv.limiter.failed(PAIRING)
+            return self._json(403, {"error": "code not accepted"})
+        self._json(200, {"key": got[0], "kind": got[1]})
+
+    # ---- the chat routes ----
+    def _do_status(self, route, body, phone):
+        try:
+            up = self._ask("running", timeout=3)
+            tiiny = up.status == 200
+            up.close()
+        except upstream.UpstreamError:
+            tiiny = False
+        # ok means "configured" until Task 4 can say "answered": nothing is probed here.
+        minds = [{"name": m.name, "ok": True, "leavesHome": m.leaves_home, "think": bool(m.think),
+                  "speak": bool(m.speak), "music": m.kind in ("acestep", "singing")}
+                 for m in self.server.config.minds]
+        self._json(200, {"tiiny": tiiny, "kind": phone.kind, "minds": minds})
+
+    def _do_speech(self, route, body, phone):
+        try:
+            up = self._ask("speech", method="POST", body=body, timeout=300)
+        except upstream.UpstreamError:
+            return self._upstream_failed()
+        self._relay(up)
+
+    def _do_jobs(self, route, body, phone):
+        self._json(501, {"error": "not built yet"})
+
+    _do_commands = _do_jobs
+
+    def _do_models(self, route, body, phone):
+        self._tiiny_json("models")
+
+    def _do_store(self, route, body, phone):
+        self._tiiny_json("store")
+
+    def _do_npu(self, route, body, phone):
+        self._tiiny_json("npu")
+
+    def _do_agents(self, route, body, phone):
+        def shape(rows):  # the compose file is large and may hold the device's own settings
+            return [{k: v for k, v in r.items() if k != "compose_file"} for r in rows]
+        self._tiiny_json("agents", shape)
+
+    def _do_connectors(self, route, body, phone):
+        def shape(data):  # name and whether it is connected; no detail, no token, nothing else
+            return {"connectors": [{"name": n, "connected": bool(c.get("connected"))}
+                                   for n, c in sorted(data["channels"].items())]}
+        self._tiiny_json("connectors", shape, host=CONNECTOR_HOST)
+
+    # ---- the owner routes ----
+    def _model_action(self, route, body, phone):
+        method = "DELETE" if route.name == "delete" else "POST"
+        self._tiiny_json(route.name, method=method, path=routes.upstream_path(route))
+
+    # ---- chat ----
+    def _do_chat(self, route, body, phone):
+        try:
+            req = json.loads(body)
+        except ValueError:
+            req = None
+        if not isinstance(req, dict):
+            return self._json(400, {"error": "send a JSON object"})
+        joined = req.get("stream") is not True  # OpenAI's default: no stream asked, one answer
+        req["stream"] = True  # always: a silent Tiiny is kept alive by its stream, never by one long answer
+        try:
+            up = self.server.open_chat(self.server, req)
+        except upstream.UpstreamError:
+            return self._upstream_failed()
+        if up.status != 200:
+            return self._relay(up)
+        try:
+            self._stream(up, joined)
+        finally:
+            up.close()
+
+    def _gone(self) -> bool:
+        """True if the phone has hung up (its side of the socket reads as closed)."""
+        try:
+            ready, _, _ = select.select([self.connection], [], [], 0)
+            return bool(ready) and self.connection.recv(1, socket.MSG_PEEK) == b""
+        except (OSError, ValueError):
+            return True
+
+    def _stream(self, up: upstream.Upstream, joined: bool) -> None:
+        srv = self.server
+        if joined:
+            self._head(200, "application/json", None)
+        else:
+            self._head(200, "text/event-stream; charset=utf-8", None,
+                       [("Cache-Control", "no-cache"), ("X-Accel-Buffering", "no")])
+        pieces: "queue.Queue" = queue.Queue()
+
+        def pump():
+            try:
+                while True:
+                    b = up.read(8192)
+                    pieces.put(b)
+                    if not b:
+                        return
+            except Exception:
+                pieces.put(b"")
+
+        threading.Thread(target=pump, daemon=True).start()
+        beat = b" " if joined else b": keep-alive\n\n"  # whitespace is valid before a JSON document
+        last, buf, skip_blank = time.monotonic(), b"", False
+        events = []
+        while True:
+            try:
+                b = pieces.get(timeout=srv.poll_s)
+            except queue.Empty:
+                if self._gone():
+                    self._note = "hangup"
+                    return
+                if time.monotonic() - last >= srv.keepalive_s:
+                    self.wfile.write(beat)
+                    last = time.monotonic()
+                continue
+            end = not b
+            buf += b
+            lines = buf.split(b"\n")
+            buf = b"" if end else lines.pop()
+            if end and lines and lines[-1] == b"":
+                lines.pop()
+            out = bytearray()
+            for line in lines:
+                text = line.rstrip(b"\r")
+                if text.startswith(b":"):  # the Tiiny's own keep-alive: not words, not forwarded
+                    skip_blank = True
+                    continue
+                if text == b"" and skip_blank:
+                    skip_blank = False
+                    continue
+                skip_blank = False
+                if joined:
+                    events.append(text)
+                else:
+                    out += text + b"\n"
+            if out:
+                self.wfile.write(bytes(out))
+                last = time.monotonic()
+            if end:
+                break
+        if joined:
+            self.wfile.write(json.dumps(_join(events)).encode("utf-8"))
+
+
+def _join(lines) -> dict:
+    """The stream's events as one chat.completion, for a phone that asked for no stream."""
+    text, thought, finish, usage, ident, model = [], [], None, None, None, None
+    for line in lines:
+        if not line.startswith(b"data:"):
+            continue
+        payload = line[5:].strip()
+        if payload in (b"", b"[DONE]"):
+            continue
+        try:
+            ev = json.loads(payload)
+        except ValueError:
+            continue
+        ident = ev.get("id", ident)
+        model = ev.get("model", model)
+        usage = ev.get("usage") or usage
+        for ch in ev.get("choices") or []:
+            delta = ch.get("delta") or {}
+            if isinstance(delta.get("content"), str):
+                text.append(delta["content"])
+            if isinstance(delta.get("reasoning_content"), str):
+                thought.append(delta["reasoning_content"])
+            finish = ch.get("finish_reason") or finish
+    message = {"role": "assistant", "content": "".join(text)}
+    if thought:
+        message["reasoning_content"] = "".join(thought)
+    out = {"id": ident, "object": "chat.completion", "model": model,
+           "choices": [{"index": 0, "message": message, "finish_reason": finish or "stop"}]}
+    if usage:
+        out["usage"] = usage
+    return out

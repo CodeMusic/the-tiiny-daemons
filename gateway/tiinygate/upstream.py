@@ -1,0 +1,71 @@
+"""One request to the Tiiny, answered as a stream. Only what the gateway chooses is sent: its own key, nothing of the phone's."""
+from __future__ import annotations
+
+import http.client
+import socket
+from typing import Optional
+from urllib.parse import urlsplit
+
+
+class UpstreamError(Exception):
+    """The Tiiny could not be reached or hung up. The message never holds a key or anyone's words."""
+
+
+class Upstream:
+    def __init__(self, conn, resp):
+        self._conn = conn
+        self._resp = resp
+        self.status = resp.status
+        self.content_type = resp.getheader("Content-Type") or "application/octet-stream"
+        length = resp.getheader("Content-Length")
+        self.length = int(length) if length and length.isdigit() else None
+
+    def read(self, n: int = 65536) -> bytes:
+        """Whatever has arrived, at most n bytes; b'' at the end. Raises UpstreamError if the Tiiny falls silent too long."""
+        try:
+            return self._resp.read1(n)
+        except (OSError, http.client.HTTPException, ValueError) as e:
+            raise UpstreamError("read: %s" % type(e).__name__)
+
+    def read_all(self, limit: int = 64 * 1024 * 1024) -> bytes:
+        out = bytearray()
+        while True:
+            b = self.read()
+            if not b:
+                return bytes(out)
+            out += b
+            if len(out) > limit:
+                raise UpstreamError("reply too large")
+
+    def close(self) -> None:
+        """Safe from another thread: shuts the socket first, so a blocked read wakes up."""
+        sock = getattr(self._conn, "sock", None)
+        if sock is not None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        try:
+            self._conn.close()
+        except OSError:
+            pass
+
+
+def ask(base: str, key: str, method: str, path: str, body: Optional[bytes] = None,
+        timeout: float = 30, host: Optional[str] = None) -> Upstream:
+    """Send method path to the Tiiny at base with the Tiiny's key; the reply is read as it arrives (see Upstream)."""
+    parts = urlsplit(base)
+    cls = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
+    conn = cls(parts.hostname, parts.port, timeout=timeout)
+    headers = {"Authorization": "Bearer " + key, "Accept": "*/*", "Accept-Encoding": "identity"}
+    if host:
+        headers["Host"] = host
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    try:
+        conn.request(method, path, body=body, headers=headers)
+        resp = conn.getresponse()
+    except (OSError, http.client.HTTPException) as e:
+        conn.close()
+        raise UpstreamError("ask: %s" % type(e).__name__)
+    return Upstream(conn, resp)

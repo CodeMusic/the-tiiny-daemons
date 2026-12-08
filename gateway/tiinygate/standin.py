@@ -1,0 +1,151 @@
+"""A pretend Tiiny for the tests: the shapes docs/tiiny-api.md recorded, a key check, and a note of every request it gets."""
+from __future__ import annotations
+
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+KEY = "standin-key-not-real"
+CONNECTOR_HOST = "connector.api.tiiny"
+
+MODEL = {"id": "Pretend/Model-1", "display_name": "Model-1", "type": "Image-Text-to-Text", "size": 1000,
+         "status": "running", "progress": 100.0, "npu_usage": 47}
+
+
+class Standin(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self, port: int, key: str):
+        super().__init__(("127.0.0.1", port), _Handler)
+        self.key = key
+        self.requests = []  # (method, path, headers as a lowercase dict, body bytes)
+        self.pieces = ["Hel", "lo"]
+        self.gates = {}  # piece index -> Event the test sets to let that piece out
+        self.probe_s = 0.05  # while waiting, send a keep-alive this often (None: stay silent, and so never notice a hang-up)
+        self.first_keepalive = True
+        self.quiet_s = 0.0  # silence before anything is sent
+        self.closed = threading.Event()  # set when the other side hung up on a chat
+        self.speech = b"RIFF-pretend-audio"
+        self.lock = threading.Lock()
+
+    def handle_error(self, request, client_address):
+        pass  # a phone-side hang-up is expected here; the chat handler already noted it
+
+    @property
+    def url(self) -> str:
+        return "http://127.0.0.1:%d" % self.server_address[1]
+
+    def seen(self, path: str):
+        return [r for r in self.requests if r[1] == path]
+
+    def stop(self) -> None:
+        self.shutdown()
+        self.server_close()
+
+
+def make(port: int = 0, key: str = KEY) -> Standin:
+    return Standin(port, key)
+
+
+def start(port: int = 0, key: str = KEY) -> Standin:
+    srv = make(port, key)
+    threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
+    return srv
+
+
+class _Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *a):
+        pass
+
+    def _reply(self, code, obj=None, raw=None, ctype="application/json"):
+        data = raw if raw is not None else json.dumps(obj).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _chunk(self, data: bytes):
+        self.wfile.write(b"%x\r\n%s\r\n" % (len(data), data))
+        self.wfile.flush()
+
+    def _handle(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(n) if n else b""
+        srv = self.server
+        with srv.lock:
+            srv.requests.append((self.command, self.path, {k.lower(): v for k, v in self.headers.items()}, body))
+        if self.headers.get("Authorization") != "Bearer " + srv.key:
+            return self._reply(401, {"error": {"message": "bad key"}})
+        path, host = self.path, (self.headers.get("Host") or "").split(":")[0]
+        if self.command == "GET":
+            if path == "/v1/status":
+                if host != CONNECTOR_HOST:
+                    return self._reply(404, {"error": "wrong host"})
+                return self._reply(200, {"service": "connectors", "channels": {
+                    "discord": {"enabled": True, "running": False, "connected": False, "detail": "Discord token not configured"},
+                    "telegram": {"enabled": True, "running": True, "connected": True, "token": "SECRET-TOKEN-123"}},
+                    "queues": {"inbound_events": 0}})
+            if path == "/api/v1/models/":
+                return self._reply(200, {"object": "list", "data": [MODEL]})
+            if path == "/api/v1/models/running":
+                return self._reply(200, {"running": [MODEL["id"]], "pending": []})
+            if path == "/api/v1/models/online_models":
+                return self._reply(200, [{"model_id": "Store/Model-2", "status": "not_downloaded", "tags": [{"size": 5}]}])
+            if path == "/api/v1/npu/status":
+                return self._reply(200, {"devices": [{"mem_total_mb": 49024.0, "mem_used_mb": 22697.0}]})
+            if path == "/api/services":
+                return self._reply(200, [{"id": "tiinymusic", "status": "stopped", "compose_file": "services: {secret: x}"}])
+        if self.command == "POST":
+            if path == "/v1/chat/completions":
+                return self._chat(body)
+            if path == "/v1/audio/speech":
+                return self._reply(200, raw=srv.speech, ctype="audio/wav")
+            if path.startswith("/api/v1/models/"):
+                return self._reply(200, {"ok": True, "did": path})
+        if self.command == "DELETE" and path.startswith("/api/v1/models/"):
+            return self._reply(200, {"ok": True, "did": path})
+        self._reply(404, {"error": "no such thing"})
+
+    do_GET = do_POST = do_DELETE = _handle
+
+    def _chat(self, body: bytes):
+        srv = self.server
+        req = json.loads(body)
+        if req.get("stream") is not True:
+            return self._reply(400, {"error": "the gateway must stream"})
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+        self.wfile.flush()
+        try:
+            if srv.first_keepalive:
+                self._chunk(b": keep-alive\n\n")
+            self._wait(srv.quiet_s)
+
+            def event(delta, finish=None):
+                ev = {"choices": [{"index": 0, "finish_reason": finish, "delta": delta}],
+                      "id": "chatcmpl-1", "model": "Pretend/Model-1", "object": "chat.completion.chunk"}
+                self._chunk(b"data: " + json.dumps(ev).encode("utf-8") + b"\n\n")
+
+            event({"role": "assistant", "content": None})
+            for i, text in enumerate(srv.pieces):
+                gate = srv.gates.get(i)
+                while gate is not None and not gate.wait(srv.probe_s or 0.05):
+                    if srv.probe_s:
+                        self._chunk(b": keep-alive\n\n")
+                event({"content": text})
+            event({}, "stop")
+            self._chunk(b'data: {"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":2}}\n\n')
+            self._chunk(b"data: [DONE]\n\n")
+            self.wfile.write(b"0\r\n\r\n")
+        except (BrokenPipeError, ConnectionError):
+            srv.closed.set()
+
+    def _wait(self, seconds):
+        threading.Event().wait(seconds)
