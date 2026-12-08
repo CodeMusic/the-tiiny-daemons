@@ -9,8 +9,8 @@ nothing from you**: there is no account, no server of ours, no analytics, no adv
   your commands sent back, and your settings, including what you wrote in Profile and your profile picture.
 - **The key** the gateway gave this phone. It is in the iPhone's keychain, for this iPhone only, and isn't in backups.
 
-If you back up your iPhone, to iCloud or a computer, all of that can be in the backup but the key and the sounds, pictures and videos: what
-was spoken and sung, and the files that commands sent back.
+If you back up your iPhone, to iCloud or a computer, all of that can be in the backup, songs made for you and what commands
+sent back included, but not the key, nor what was spoken aloud, which can be made again.
 
 Deleting a conversation deletes it from the phone, with what was spoken and sung in it. Deleting the app deletes it all, except
 that iOS may leave the key in the keychain; `revoke` on your home computer makes that key useless.

@@ -182,8 +182,8 @@ export class Chats {
   }
 
   /** Every file that a command sent, in any conversation. */
-  runFiles(): { message: number, file: string }[] {
-    return this.#sql.all("SELECT message, file FROM runs WHERE file <> ''");
+  runFiles(): string[] {
+    return this.#sql.all<{ file: string }>("SELECT file FROM runs WHERE file <> ''").map((r) => r.file);
   }
 
   /** Nothing, if it has been deleted. */

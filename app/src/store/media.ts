@@ -30,13 +30,14 @@ const sent = new Directory(Paths.document, 'commands');
 const spoken = new Directory(Paths.document, 'spoken');
 const songs = new Directory(Paths.cache, 'songs');
 
-// What can be made or fetched again isn't to fill a backup. (iOS leaves the cache out by itself.)
-for (const folder of [sent, spoken]) {
+// What was spoken can be made again from its words, so it isn't to fill a backup. What commands sent, and songs made to order, can't be made
+// the same again: they are to be in it, whatever an earlier build said. (iOS leaves the cache out by itself.)
+for (const [folder, kept] of [[sent, true], [spoken, false]] as const) {
   try {
     folder.create({ intermediates: true, idempotent: true });
-    soundRead?.noBackup(folder.uri);
+    soundRead?.inBackup(folder.uri, kept);
   } catch {
-    // it is in the backup
+    // it is as it was
   }
 }
 

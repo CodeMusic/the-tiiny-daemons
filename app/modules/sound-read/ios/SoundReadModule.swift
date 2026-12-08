@@ -6,10 +6,10 @@ public class SoundReadModule: Module {
   public func definition() -> ModuleDefinition {
     Name("SoundRead")
 
-    Function("noBackup") { (folder: URL) in
+    Function("inBackup") { (folder: URL, kept: Bool) in
       var folder = folder
       var how = URLResourceValues()
-      how.isExcludedFromBackup = true
+      how.isExcludedFromBackup = !kept
       try folder.setResourceValues(how)
     }
 
