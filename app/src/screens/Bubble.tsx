@@ -1,0 +1,105 @@
+// One message: what was said, or an answer, whole or still arriving. All words DRAFT.
+import * as Clipboard from 'expo-clipboard';
+import { memo, useEffect, useState, useSyncExternalStore } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+
+import { blocks, spans, type Block } from '../chat/blocks';
+import { answers } from '../chat/running';
+import { colour } from '../theme/theme';
+
+export const Said = memo(function Said({ text }: { text: string }) {
+  return <View style={styles.said}><Text style={styles.saidText} selectable>{text}</Text></View>;
+});
+
+type AnswerProps = {
+  text: string;
+  thinking: string;
+  by: string;
+  arriving?: boolean;
+  /** Why it stopped short, if it did. */
+  why?: string | null;
+  onRetry?: (() => void) | null;
+};
+
+export const Answer = memo(function Answer({ text, thinking, by, arriving, why, onRetry }: AnswerProps) {
+  const pieces = blocks(text);
+  // A piece is made anew once it is done with: iOS now and then leaves one that grew drawn at an earlier size.
+  const key = (i: number) => (arriving && i === pieces.length - 1 ? 'growing' : i);
+  return (
+    <View style={styles.answer}>
+      {!!thinking && <Thinking text={thinking} going={!!arriving && !text} />}
+      {pieces.map((b, i) => <Piece key={key(i)} code={b.code} text={b.text} />)}
+      {arriving && !text && <ActivityIndicator style={styles.wait} accessibilityLabel="Answering" />}
+      {!arriving && why && <Text style={styles.why}>{why}</Text>}
+      {!!by && by !== 'tiiny' && <Text style={styles.by}>Answered by {by}, not your Tiiny</Text>}
+      {!arriving && (
+        <View style={styles.actions}>
+          {!!text && <Copy text={text} />}
+          {onRetry && <Action label="Try again" onPress={onRetry} />}
+        </View>
+      )}
+    </View>
+  );
+});
+
+/** The answer arriving in this conversation. It alone is drawn again as the words come. */
+export function Arriving({ thread }: { thread: number }) {
+  const live = useSyncExternalStore(answers.subscribe, () => answers.live(thread));
+  return live && <Answer text={live.text} thinking={live.thinking} by={live.by} arriving />;
+}
+
+const Piece = memo(function Piece({ code, text }: Block) {
+  if (code) return <View style={styles.code}><Text style={styles.codeText} selectable>{text}</Text></View>;
+  return (
+    <Text style={styles.words} selectable>
+      {spans(text).map((s, i) => (s.bold ? <Text key={i} style={styles.bold}>{s.text}</Text> : s.text))}
+    </Text>
+  );
+});
+
+function Thinking({ text, going }: { text: string, going: boolean }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <View style={styles.thinking}>
+      <Action label={`${going ? 'Thinking…' : 'Thinking'} ${open ? '▾' : '▸'}`} name="Thinking" open={open} onPress={() => setOpen(!open)} />
+      {open && <Text style={styles.thought} selectable>{text.trim()}</Text>}
+    </View>
+  );
+}
+
+function Copy({ text }: { text: string }) {
+  const [done, setDone] = useState(false);
+  useEffect(() => {
+    if (!done) return;
+    const timer = setTimeout(() => setDone(false), 1500);
+    return () => clearTimeout(timer);
+  }, [done]);
+  return <Action label={done ? 'Copied' : 'Copy'} onPress={() => { Clipboard.setStringAsync(text).then(() => setDone(true), () => {}); }} />;
+}
+
+export function Action({ label, name = label, open, onPress }: { label: string, name?: string, open?: boolean, onPress: () => void }) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={name} accessibilityState={{ expanded: open }} hitSlop={6} onPress={onPress} style={({ pressed }) => [styles.action, pressed && styles.pressed]}>
+      <Text style={styles.actionText}>{label}</Text>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  said: { alignSelf: 'flex-end', maxWidth: '85%', backgroundColor: colour.tint, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 9 },
+  saidText: { fontSize: 17, lineHeight: 22, color: colour.onTint },
+  answer: { gap: 10 },
+  words: { fontSize: 17, lineHeight: 24, color: colour.text },
+  bold: { fontWeight: '700' },
+  code: { backgroundColor: colour.fill, borderRadius: 10, padding: 12 },
+  codeText: { fontFamily: 'Menlo', fontSize: 14, lineHeight: 20, color: colour.text },
+  thinking: { gap: 6, alignItems: 'flex-start' },
+  thought: { fontSize: 15, lineHeight: 21, color: colour.soft, borderLeftWidth: 2, borderLeftColor: colour.line, paddingLeft: 10 },
+  wait: { alignSelf: 'flex-start' },
+  why: { fontSize: 15, lineHeight: 20, color: colour.soft },
+  by: { fontSize: 13, color: colour.soft },
+  actions: { flexDirection: 'row', gap: 20 },
+  action: { minHeight: 32, justifyContent: 'center' },
+  actionText: { fontSize: 15, color: colour.tint },
+  pressed: { opacity: 0.5 },
+});

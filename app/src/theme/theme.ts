@@ -4,6 +4,7 @@ import { PlatformColor } from 'react-native';
 export const colour = {
   page: PlatformColor('systemGroupedBackground'),
   card: PlatformColor('secondarySystemGroupedBackground'),
+  fill: PlatformColor('tertiarySystemFill'),
   text: PlatformColor('label'),
   soft: PlatformColor('secondaryLabel'),
   faint: PlatformColor('placeholderText'),

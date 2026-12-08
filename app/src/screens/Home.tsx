@@ -1,4 +1,4 @@
-// A placeholder until there are tabs: whether home can be reached, and pairing again. All words DRAFT.
+// A placeholder for the SETTINGS tab: whether home can be reached, and pairing again. All words DRAFT.
 import { useEffect, useState } from 'react';
 import { AppState } from 'react-native';
 

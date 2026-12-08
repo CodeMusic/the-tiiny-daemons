@@ -1,11 +1,12 @@
-// Which screen is showing: Connect until this phone is paired, "Do you play DAEMONS?" once, then home.
+// Which screen is showing: Connect until this phone is paired, "Do you play DAEMONS?" once, then the tabs.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { StatusBar, View } from 'react-native';
+import { initialWindowMetrics, SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { Gateway } from './src/net/gateway';
 import { AskDaemons } from './src/screens/AskDaemons';
 import { Connect, type Paired } from './src/screens/Connect';
-import { Home } from './src/screens/Home';
+import { Tabs } from './src/screens/Tabs';
 import { keep } from './src/store/db';
 import { forgetKey, loadKey, saveKey } from './src/store/key';
 import { loadSettings, saveSettings, type Settings } from './src/store/settings';
@@ -89,12 +90,14 @@ export default function App() {
   } else if (ready && gateway && !asked) {
     screen = <AskDaemons onAnswer={answered} />;
   } else if (ready && gateway) {
-    screen = <Home gateway={gateway} daemons={settings.daemons} onPairAgain={() => setPairing(true)} />;
+    screen = <Tabs gateway={gateway} settings={settings} onPairAgain={() => setPairing(true)} />;
   }
   return (
-    <View style={{ flex: 1, backgroundColor: colour.page }}>
-      <StatusBar barStyle="default" />
-      {screen}
-    </View>
+    <SafeAreaProvider initialMetrics={initialWindowMetrics}>
+      <View style={{ flex: 1, backgroundColor: colour.page }}>
+        <StatusBar barStyle="default" />
+        {screen}
+      </View>
+    </SafeAreaProvider>
   );
 }
