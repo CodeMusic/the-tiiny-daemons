@@ -12,7 +12,7 @@ export type Files = {
   remove(name: string): void;
   names(): string[];
 };
-/** How one is getting on. `unfetched`: what it made could not be fetched, and no more tries will be made until the app is opened again. */
+/** How one is getting on. `unfetched`: what it made could not be fetched, and no more tries will be made until it is come back to. */
 export type Seen = { progress: number, waiting: boolean, away: boolean, unfetched?: boolean };
 export type Shown = 'picture' | 'sound' | 'video';
 
@@ -80,10 +80,14 @@ export class Runs {
       for (const wake of l.wake) wake();
       if (this.#look === l) this.#look = null;
     };
+    const returned = this.#look?.thread !== thread || this.#look.home !== home;
     if (this.#look) end(this.#look);
     const look: Look = { thread, home, over: false, following: new Set(), wake: new Set() };
     this.#look = look;
-    for (const run of this.#chats.runs(thread)) this.#follow(run.message, look);
+    for (const { message } of this.#chats.runs(thread)) {
+      if (returned && this.#tries.delete(message)) this.#see(message, { progress: 1, waiting: false, away: false });
+      this.#follow(message, look);
+    }
     return () => end(look);
   }
 
@@ -166,9 +170,14 @@ export class Runs {
       this.#save(id, { state: 'failed', why: job.error ? `That didn't work: ${job.error}.` : FAILED });
       return true;
     }
+    const starting = this.#chats.run(id)?.state === 'starting';
+    if (starting && (typeof job.id !== 'string' || !job.id)) { // nothing to ask after it by
+      this.#save(id, { state: 'failed', why: UNSURE });
+      return true;
+    }
     this.#see(id, { progress: job.progress ?? 0, waiting: job.state === 'queued', away: false });
-    if (job.state === 'done') this.#save(id, { state: 'done', job: job.id, text: job.text ?? '', mime: (job.mime ?? '').split(';')[0].trim().toLowerCase() });
-    else if (this.#chats.run(id)?.state === 'starting') this.#save(id, { state: 'going', job: job.id });
+    if (job.state === 'done') this.#save(id, { state: 'done', ...(starting && { job: job.id }), text: job.text ?? '', mime: (job.mime ?? '').split(';')[0].trim().toLowerCase() });
+    else if (starting) this.#save(id, { state: 'going', job: job.id });
     return job.state === 'done';
   }
 

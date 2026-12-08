@@ -108,6 +108,16 @@ describe('a command that is run', () => {
     for (const i of [0, 5]) expect(kept(ids[i]).why).toMatch(/may or may not/); // no answer is not a no
   });
 
+  it.each([undefined, '', 5])('begun with no id to ask after it by (%s) is over: it may or may not have run', async (id) => {
+    for (const state of ['making', 'done'] as const) {
+      const run = begin(async () => ({ ...JOB, state, id } as Job));
+      runs.look(thread, home);
+      await settle();
+      expect(kept(run)).toMatchObject({ state: 'failed', why: expect.stringMatching(/may or may not/) });
+    }
+    expect(asked).toEqual([]);
+  });
+
   it('is only asked after while its conversation is looked at', async () => {
     begin();
     await settle();
@@ -260,6 +270,28 @@ describe('what it made', () => {
     file = () => sent([[1, 2, 3]]);
     runs = open();
     runs.look(thread, home);
+    await settle();
+    expect(kept(id).file).toBe(`${id}.png`);
+  });
+
+  it('that could not be fetched is tried again on coming back, and not before', async () => {
+    job = () => done('Here.', 'image/png');
+    file = () => sent([[1]], 3);
+    const id = begin();
+    const away = runs.look(thread, home);
+    await settle(60);
+    runs.look(thread, home); // not a return: it was being looked at
+    await settle(60);
+    expect(asked.filter((a) => a.startsWith('file'))).toHaveLength(3);
+    expect(runs.seen(id)?.unfetched).toBe(true);
+    away();
+    runs.look(chats.newThread({ mode: 'regular', title: '', model: '' }), home)();
+    let send = (_: Arriving) => {};
+    file = () => new Promise((ok) => { send = ok; });
+    runs.look(thread, home);
+    await settle();
+    expect(runs.seen(id)?.unfetched).toBeFalsy(); // it is coming
+    send(sent([[1, 2, 3]]));
     await settle();
     expect(kept(id).file).toBe(`${id}.png`);
   });

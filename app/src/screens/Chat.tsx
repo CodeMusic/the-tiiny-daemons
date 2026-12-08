@@ -63,28 +63,28 @@ export function Chat({ gateway, settings, commands, up }: Props) {
 
   // Into this conversation, begun if need be.
   const say = (words: Typed, into: (to: number) => void) => {
-    const to = thread ?? chats.newThread({ mode: MODE, title: titleOf(words), model: newModel });
+    const here = thread !== null && chats.thread(thread) ? thread : null; // it may have been deleted since Send was pressed
+    const to = here ?? chats.newThread({ mode: MODE, title: titleOf(words), model: newModel });
     into(to);
     setThread(to);
   };
 
   // The one way to a command: what was typed in the box, when Send is pressed.
-  const sending = useRef(false);
-  const send = async (words: Typed, sent: () => void) => {
-    if (sending.current || answering) return;
-    sending.current = true;
+  const gate = useRef({ busy: false }).current;
+  const send = async (words: Typed): Promise<boolean> => {
+    if (answering) return false;
     try {
-      const went = await sendTyped(words, {
+      return await sendTyped(words, {
         commands: usable(commands, settings.commandsOff),
+        fresh: async () => usable(await gateway.commands(), settings.commandsOff),
+        gate,
         ask: askFirst,
         chat: (said) => say(said, (to) => answers.send(to, said, how())),
         run: (command, said) => say(said, (to) => runCommand(command, said, { thread: to, daemon: '', gateway, runs })),
       });
-      if (went) sent();
     } catch {
       Alert.alert('Not sent', "This iPhone couldn't keep your message. Check that it has room left.");
-    } finally {
-      sending.current = false;
+      return false;
     }
   };
 
@@ -130,7 +130,7 @@ export function Chat({ gateway, settings, commands, up }: Props) {
         </Pressable>
       )}
 
-      <Messages key={thread ?? 'new'} thread={thread} rounds={rounds + ranRounds} onRetry={() => { if (thread !== null) answers.retry(thread, how()); }} />
+      <Messages key={thread ?? 'new'} thread={thread} rounds={rounds + ranRounds} onRetry={() => { if (thread !== null && !gate.busy) answers.retry(thread, how()); }} />
 
       <Composer answering={answering} onSend={send} onStop={() => { if (thread !== null) answers.stop(thread); }} />
 

@@ -2,6 +2,7 @@
 // this is made: everything here takes `Typed`, which is a string that only the box a person types in (screens/Composer.tsx) makes, and
 // hands over only when Send is pressed. Nothing that deals with answers comes near this file.
 import type { Gateway, HomeCommand, Job } from '../net/gateway';
+import { within } from '../net/sse';
 import { first, fits, type When } from './match';
 import type { Runs } from './runs';
 
@@ -23,22 +24,50 @@ export type Command = HomeCommand | PhoneCommand;
 export const PHONE_COMMANDS: PhoneCommand[] = [];
 
 const MOST = 4000; // letters in a message the home computer will take for a command
+const FRESH_MS = 4000;
 
 /** The commands to look through: the home computer's (null: not known), then the phone's, less those off for this phone. */
 export const usable = (home: HomeCommand[] | null, off: string[], phone: PhoneCommand[] = PHONE_COMMANDS): Command[] =>
   [...(home ?? []), ...phone].filter((c) => !off.includes(c.id));
 
 export type Choice = 'run' | 'chat' | 'cancel';
-type How = { commands: Command[], ask(command: Command, said: Typed): Promise<Choice>, chat(said: Typed): void, run(command: Command, said: Typed): void };
+type How = {
+  /** The commands as last known, and as they are now: the owner may have changed one since. */
+  commands: Command[], fresh(): Promise<Command[]>, freshMs?: number,
+  /** The same one each time: busy while something is being sent, when Send does nothing. */
+  gate: { busy: boolean },
+  ask(command: Command, said: Typed): Promise<Choice>, chat(said: Typed): void, run(command: Command, said: Typed): void,
+};
 
-/** What Send does. False: it was thought better of, and the words are still to be sent. */
-export async function sendTyped(said: Typed, { commands, ask, chat, run }: How): Promise<boolean> {
-  const command = first(commands.filter((c) => 'run' in c || said.length <= MOST), said)?.command;
-  const choice = !command ? 'chat' : command.confirm ? await ask(command, said) : 'run';
-  if (choice === 'cancel') return false;
-  if (command && choice === 'run') run(command, said);
-  else chat(said);
-  return true;
+/** What Send does. False: it was thought better of, or something is being sent already; the words are still to be sent. */
+export async function sendTyped(said: Typed, { commands, fresh, freshMs = FRESH_MS, gate, ask, chat, run }: How): Promise<boolean> {
+  if (gate.busy) return false;
+  gate.busy = true;
+  try {
+    let command = fitting(commands, said);
+    if (command && !onPhone(command)) {
+      const now = await within(fresh, freshMs).catch(() => commands.filter(onPhone)); // no home, no commands of home's
+      command = fitting(now, said);
+    }
+    const choice = !command ? 'chat' : command.confirm ? await ask(command, said) : 'run';
+    if (choice === 'cancel') return false;
+    if (command && choice === 'run') run(command, said);
+    else chat(said);
+    return true;
+  } finally {
+    gate.busy = false;
+  }
+}
+
+const onPhone = (command: Command): command is PhoneCommand => 'run' in command;
+
+const fitting = (commands: Command[], said: Typed): Command | undefined =>
+  first(commands.filter((c) => onPhone(c) || said.length <= MOST), said)?.command;
+
+/** What stays in the box once this is sent: whatever was typed after it meanwhile. */
+export function left(draft: string, sent: Typed): string {
+  const now = draft.trimStart();
+  return now.startsWith(sent) ? now.slice(sent.length).trimStart() : draft;
 }
 
 /** Runs it, in a bubble that follows its job. `daemon` is who is being talked with, or "". */
@@ -46,6 +75,6 @@ export function runCommand(command: Command, text: Typed, { thread, daemon, gate
   const rest = fits(command, text);
   if (rest === null) return;
   const job = (start: () => Promise<Job>) => runs.begin(thread, text, command.name, start);
-  if ('run' in command) command.run(rest, { text, thread, daemon, gateway, job });
+  if (onPhone(command)) command.run(rest, { text, thread, daemon, gateway, job });
   else job(() => gateway.startCommand(command.id, text, daemon));
 }

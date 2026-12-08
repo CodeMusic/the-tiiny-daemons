@@ -3,20 +3,29 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 
-import type { Typed } from '../commands/run';
+import { left, type Typed } from '../commands/run';
 import { colour } from '../theme/theme';
 
 type Props = {
   answering: boolean;
-  /** Send was pressed. The words stay in the box until `sent` is called. */
-  onSend: (words: Typed, sent: () => void) => void;
+  /** Send was pressed. Whether the words went: until then, they stay in the box. */
+  onSend: (words: Typed) => Promise<boolean>;
   onStop: () => void;
 };
 
 export function Composer({ answering, onSend, onStop }: Props) {
   const [draft, setDraft] = useState('');
+  const [sending, setSending] = useState(false);
   const { fontScale } = useWindowDimensions();
   const words = draft.trim() as Typed;
+  const send = async () => {
+    setSending(true);
+    try {
+      if (await onSend(words)) setDraft((now) => left(now, words));
+    } finally {
+      setSending(false);
+    }
+  };
   return (
     <View style={styles.foot}>
       <TextInput
@@ -26,7 +35,7 @@ export function Composer({ answering, onSend, onStop }: Props) {
       />
       {answering
         ? <Round label="Stop" mark={'■'} onPress={onStop} />
-        : <Round label="Send" mark={'↑'} off={!words} onPress={() => onSend(words, () => setDraft(''))} />}
+        : <Round label="Send" mark={'↑'} off={!words || sending} onPress={send} />}
     </View>
   );
 }

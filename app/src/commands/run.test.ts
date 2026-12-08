@@ -4,7 +4,7 @@ import { Answers } from '../chat/answers';
 import type { HomeCommand } from '../net/gateway';
 import { Chats } from '../store/chats';
 import { memory } from '../store/memory';
-import { usable, runCommand, sendTyped, type Choice, type Command, type PhoneCommand, type Typed } from './run';
+import { left, usable, runCommand, sendTyped, type Choice, type Command, type PhoneCommand, type Typed } from './run';
 
 const typed = (words: string) => words as Typed; // as the box does, for what a person typed
 const home = (id: string, words: string, confirm = true): HomeCommand => ({ id, name: id, match: 'any', rules: [{ test: 'starts', words }], confirm });
@@ -18,6 +18,8 @@ let choice: Choice;
 beforeEach(() => { did = []; choice = 'run'; });
 const how = (commands: Command[]) => ({
   commands,
+  fresh: async () => { did.push('fresh'); return commands; },
+  gate: { busy: false },
   ask: async (c: Command, said: string) => { did.push(`ask ${c.name}: ${said}`); return choice; },
   chat: (said: string) => { did.push(`chat ${said}`); },
   run: (c: Command, said: string) => { did.push(`run ${c.name}: ${said}`); },
@@ -31,19 +33,19 @@ describe('what a person typed', () => {
 
   it('that fits asks first, then runs', async () => {
     expect(await sendTyped(typed('movie night please'), how([home('Movie', 'movie night')]))).toBe(true);
-    expect(did).toEqual(['ask Movie: movie night please', 'run Movie: movie night please']);
+    expect(did).toEqual(['fresh', 'ask Movie: movie night please', 'run Movie: movie night please']);
   });
 
   it('that fits, but is only to be chatted, is an ordinary message', async () => {
     choice = 'chat';
     expect(await sendTyped(typed('movie night'), how([home('Movie', 'movie night')]))).toBe(true);
-    expect(did).toEqual(['ask Movie: movie night', 'chat movie night']);
+    expect(did).toEqual(['fresh', 'ask Movie: movie night', 'chat movie night']);
   });
 
   it('that fits, and is thought better of, stays in the box', async () => {
     choice = 'cancel';
     expect(await sendTyped(typed('movie night'), how([home('Movie', 'movie night')]))).toBe(false);
-    expect(did).toEqual(['ask Movie: movie night']);
+    expect(did).toEqual(['fresh', 'ask Movie: movie night']);
   });
 
   it('is chatted if it is longer than the home computer takes; the phone takes any', async () => {
@@ -55,7 +57,63 @@ describe('what a person typed', () => {
 
   it('runs at once only if its command says not to ask', async () => {
     await sendTyped(typed('lamp'), how([home('Lamp', 'lamp', false)]));
+    expect(did).toEqual(['fresh', 'run Lamp: lamp']);
+  });
+});
+
+describe("a home command's list is had afresh before it is asked about or run", () => {
+  const lamp = home('Lamp', 'lamp', false);
+
+  it('so one that has come to ask first does', async () => {
+    choice = 'cancel';
+    expect(await sendTyped(typed('lamp'), { ...how([lamp]), fresh: async () => [home('Lamp', 'lamp')] })).toBe(false);
+    expect(did).toEqual(['ask Lamp: lamp']);
+  });
+
+  it('and one changed or deleted no longer fits', async () => {
+    await sendTyped(typed('lamp'), { ...how([lamp]), fresh: async () => [] });
+    await sendTyped(typed('lamp'), { ...how([lamp]), fresh: async () => [home('Lamp', 'light')] });
+    expect(did).toEqual(['chat lamp', 'chat lamp']);
+  });
+
+  it('or, if it cannot be had in time, the message is chatted, or is for the phone', async () => {
+    const away = [async () => { throw new Error('away'); }, () => new Promise<never>(() => {})];
+    for (const fresh of away) await sendTyped(typed('lamp'), { ...how([lamp]), fresh, freshMs: 10 });
+    expect(did).toEqual(['chat lamp', 'chat lamp']);
+    did = [];
+    await sendTyped(typed('lamp'), { ...how([lamp, phone('phone:lamp', 'lamp')]), fresh: away[0] });
+    expect(did).toEqual(['ask phone:lamp: lamp', 'run phone:lamp: lamp']);
+  });
+
+  it('but is not waited for by words that fit nothing, or the phone alone', async () => {
+    void sendTyped(typed('hello'), how([lamp]));
+    expect(did).toEqual(['chat hello']); // at once
+    did = [];
+    await sendTyped(typed('sing'), how([lamp, phone('phone:song', 'sing')]));
+    expect(did).not.toContain('fresh');
+  });
+
+  it('and Send pressed again meanwhile does nothing; afterwards it works', async () => {
+    const h = { ...how([lamp]), fresh: () => new Promise<Command[]>((ok) => setTimeout(() => ok([lamp]), 10)) };
+    const one = sendTyped(typed('lamp'), h);
+    expect(await sendTyped(typed('lamp'), h)).toBe(false);
+    expect(await sendTyped(typed('hello'), h)).toBe(false);
+    expect(await one).toBe(true);
     expect(did).toEqual(['run Lamp: lamp']);
+    await sendTyped(typed('hello'), h);
+    expect(did.at(-1)).toBe('chat hello');
+  });
+
+  it('and Send works again after something went wrong', async () => {
+    const h = how([]);
+    await expect(sendTyped(typed('a'), { ...h, chat: () => { throw new Error('disk'); } })).rejects.toThrow('disk');
+    expect(await sendTyped(typed('a'), h)).toBe(true);
+  });
+
+  it('and what was typed meanwhile stays in the box', () => {
+    expect(left(' lamp ', typed('lamp'))).toBe('');
+    expect(left('lamp and then', typed('lamp'))).toBe('and then');
+    expect(left('something else', typed('lamp'))).toBe('something else');
   });
 });
 
