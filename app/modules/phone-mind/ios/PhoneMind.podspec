@@ -4,7 +4,7 @@ Pod::Spec.new do |s|
   s.summary         = "This iPhone's own AI: Apple's on-device model"
   s.author          = 'CodeMusic'
   s.homepage        = 'https://github.com/CodeMusic/the-tiiny-daemons'
-  s.license         = 'MIT'
+  s.license         = 'UNLICENSED'
   s.platforms       = { :ios => '16.4' }
   s.source          = { :git => 'https://github.com/CodeMusic/the-tiiny-daemons.git' }
   s.static_framework = true
