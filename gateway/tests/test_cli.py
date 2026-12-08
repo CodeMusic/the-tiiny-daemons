@@ -743,6 +743,11 @@ class DemoTests(Base):
                                 {"model": "x", "messages": [{"role": "user", "content": "hi"}]}, key=key)
         self.assertEqual(status, 200, body)
         self.assertIn(b"Hello", body)
+        status, body = self.get(port, "/tiiny/store", key=key)
+        self.assertGreater(len(json.loads(body)), 90, "a store as long as the real one")
+        second = [w for w in ctx.text.replace("-", "").split() if len(w) == 8 and w.isalnum() and w.upper() == w][1]
+        status, body = self.get(port, "/pair", "POST", {"code": second, "name": "Guest"})
+        self.assertEqual(json.loads(body)["kind"], "chat")
         box["server"].shutdown()
         t.join(10)
         self.assertEqual(box.get("code"), 0)

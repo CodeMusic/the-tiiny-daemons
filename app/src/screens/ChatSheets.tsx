@@ -1,27 +1,12 @@
 // The sheets that come up over a chat: the conversations, and the model. All words DRAFT.
-import type { ReactNode } from 'react';
-import { Alert, FlatList, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { Alert, FlatList, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 
 import type { Chosen } from '../chat/turns';
 import type { Model } from '../net/gateway';
 import type { Thread } from '../store/chats';
 import { colour } from '../theme/theme';
-import { Action } from './Bubble';
 import { Small } from './parts';
-
-function Sheet({ title, up, onClose, children }: { title: string, up: boolean, onClose: () => void, children: ReactNode }) {
-  return (
-    <Modal visible={up} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-      <View style={styles.sheet}>
-        <View style={styles.head}>
-          <Text style={styles.title} accessibilityRole="header">{title}</Text>
-          <Action label="Done" onPress={onClose} />
-        </View>
-        {children}
-      </View>
-    </Modal>
-  );
-}
+import { Sheet } from './Sheet';
 
 type ThreadsProps = { up: boolean, threads: Thread[], here: number | null, onOpen: (id: number) => void, onDelete: (id: number) => void, onClose: () => void };
 
@@ -95,9 +80,6 @@ export function ModelSheet({ up, models, chosen, away, thinking, onThinking, onC
 }
 
 const styles = StyleSheet.create({
-  sheet: { flex: 1, backgroundColor: colour.page },
-  head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 20, paddingBottom: 8 },
-  title: { fontSize: 22, fontWeight: '700', color: colour.text },
   list: { padding: 20, paddingTop: 8, gap: 10 },
   row: { flexDirection: 'row', alignItems: 'center', backgroundColor: colour.card, borderRadius: 12, minHeight: 50 },
   pad: { paddingHorizontal: 14, gap: 12 },

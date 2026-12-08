@@ -79,10 +79,15 @@ function Copy({ text }: { text: string }) {
   return <Action label={done ? 'Copied' : 'Copy'} onPress={() => { Clipboard.setStringAsync(text).then(() => setDone(true), () => {}); }} />;
 }
 
-export function Action({ label, name = label, open, onPress }: { label: string, name?: string, open?: boolean, onPress: () => void }) {
+type ActionProps = { label: string, name?: string, open?: boolean, off?: boolean, bad?: boolean, onPress: () => void };
+
+export function Action({ label, name = label, open, off, bad, onPress }: ActionProps) {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={name} accessibilityState={{ expanded: open }} hitSlop={6} onPress={onPress} style={({ pressed }) => [styles.action, pressed && styles.pressed]}>
-      <Text style={styles.actionText}>{label}</Text>
+    <Pressable
+      accessibilityRole="button" accessibilityLabel={name} accessibilityState={{ expanded: open, disabled: !!off }} disabled={off} hitSlop={6}
+      onPress={onPress} style={({ pressed }) => [styles.action, (pressed || off) && styles.pressed]}
+    >
+      <Text style={[styles.actionText, bad && { color: colour.bad }]}>{label}</Text>
     </Pressable>
   );
 }

@@ -338,7 +338,7 @@ def cmd_settings(args, ctx: Context) -> int:
 
 
 def cmd_demo(args, ctx: Context) -> int:
-    stand = standin.start()
+    stand = standin.start(shelf=standin.Shelf())
     try:
         with tempfile.TemporaryDirectory(prefix="tiiny-demo-") as folder:
             cfg = Config(tiiny_url=stand.url, tiiny_key=standin.KEY, port=args.port)
@@ -347,6 +347,7 @@ def cmd_demo(args, ctx: Context) -> int:
             lines = ["DEMO: a pretend Tiiny answers, with made-up models and short canned replies. Nothing here is real,",
                      "and nothing is kept: the phone you pair is forgotten when you press Ctrl+C.",
                      "Pairing code: %s (good for %d minutes, one phone)" % (show_code(code), CODE_LIFETIME // 60),
+                     "Or, to see a chat only phone: %s" % show_code(phones.code("chat")),
                      "Point your https tunnel at this port, as the guide says, then type the code into the app."]
             return run_gateway(cfg, phones, Jobs(os.path.join(folder, "jobs")), ctx, lines)
     finally:

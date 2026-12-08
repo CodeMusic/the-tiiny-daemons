@@ -7,12 +7,116 @@ import socket
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Optional
+from urllib.parse import unquote
 
 KEY = "standin-key-not-real"
 CONNECTOR_HOST = "connector.api.tiiny"
 
 MODEL = {"id": "Pretend/Model-1", "display_name": "Model-1", "type": "Image-Text-to-Text", "size": 1000,
          "status": "running", "progress": 100.0, "npu_usage": 47}
+
+
+class Shelf:
+    """Models that download, load, unload and go, for `demo`. Nothing waits: each answer is worked out from the time."""
+    TOTAL_MB = 49024.0
+    BAD_LUCK = "Pretend/Bad-Luck"  # its download always stops at 40%
+
+    def __init__(self, download_s: float = 120, load_s: float = 4, now=time.monotonic):
+        self.download_s, self.load_s, self.now = download_s, load_s, now
+        self.lock = threading.RLock()
+        self.known = {}  # id -> row
+        self.here = {}  # id -> when it was loaded, or None: on the shelf only
+        self.coming = {}  # id -> when its download began
+
+        def add(name, kind, gb, share, params=""):
+            self.known["Pretend/" + name] = {"id": "Pretend/" + name, "display_name": name, "type": kind, "params": params,
+                                             "size": int(gb * 1e9), "npu_usage": share}
+
+        add("Model-1", "Image-Text-to-Text", 17.4, 47, "35B")
+        add("Voice-Design", "Text-to-Speech", 3.6, 7, "1.7B")
+        add("Music", "Music Generation", 11.2, 40)
+        add("Pictures", "Text-to-Image", 12.9, 23)
+        add("Small-Chat", "Text Generation", 2.5, 9, "4B")
+        add("Bad-Luck", "Text Generation", 4.7, 14, "8B")
+        kinds = ("Text Generation", "Image-Text-to-Text", "ASR", "Text-to-Speech", "Music Generation", "Text-to-Image",
+                 "Text Embedding", "Text Reranking", "Text-to-Video", "Image-to-3D", "Image-to-Text", "Text Classification")
+        for i in range(2, 100):
+            add("Model-%d" % i, kinds[i % len(kinds)], 0.4 + i % 23, i % 60, "%dB" % (1 + i % 35))
+        self.here = {"Pretend/Model-1": self.now() - load_s, "Pretend/Voice-Design": None, "Pretend/Music": None,
+                     "Pretend/Pictures": None}
+
+    def _settle(self):
+        for ident, began in list(self.coming.items()):
+            done = (self.now() - began) / self.download_s
+            if done >= 1 or (ident == self.BAD_LUCK and done >= .4):
+                del self.coming[ident]
+                if done >= 1 and ident != self.BAD_LUCK:
+                    self.here[ident] = None
+
+    def _state(self, ident):
+        if ident in self.coming:
+            return "downloading", round((self.now() - self.coming[ident]) / self.download_s * 100, 1)
+        if ident not in self.here:
+            return "not_downloaded", 0
+        since = self.here[ident]
+        return ("downloaded" if since is None else "running" if self.now() - since >= self.load_s else "loading"), 100.0
+
+    def models(self, downloading: bool):
+        with self.lock:
+            self._settle()
+            out = []
+            for ident in list(self.here) + (list(self.coming) if downloading else []):
+                status, progress = self._state(ident)
+                out.append(dict(self.known[ident], status=status, progress=progress))
+            return out
+
+    def store(self):
+        with self.lock:
+            self._settle()
+            out = []
+            for ident, m in self.known.items():
+                status, progress = self._state(ident)
+                out.append({"model_id": ident, "fullname": ident, "name": m["display_name"], "type": m["type"],
+                            "params": m["params"], "npu_usage": m["npu_usage"], "status": status, "progress": progress,
+                            "desc": "A pretend model. " * 180,
+                            "tags": [{"tag_name": m["display_name"], "size": m["size"], "status": status, "progress": progress}]})
+            return out
+
+    def running(self):
+        return [ident for ident, since in self.here.items() if since is not None]
+
+    def npu(self, busy):
+        with self.lock:
+            share = sum(self.known[i]["npu_usage"] for i in self.running())
+            return {"sn": "SN-FAKE-0001", "npu": {"status": "ready"},
+                    "devices": [{"mem_total_mb": self.TOTAL_MB, "mem_used_mb": self.TOTAL_MB * share / 100,
+                                 "util_percent": 60.0 if any(busy.values()) else 0.0}],
+                    "occupants": [{"app_id": "API", "activate_model": [
+                        {"model_name": i, "active_request_count": busy.get(i, 0)} for i in self.running()]}]}
+
+    def do(self, what: str, ident: str):
+        """(code, object) for download, start, stop or delete."""
+        with self.lock:
+            self._settle()
+            if ident not in self.known or (what != "download" and ident not in self.here and ident not in self.coming):
+                return 404, {"error": {"message": "no such model"}}
+            if what == "download":
+                if ident in self.here or ident in self.coming:
+                    return 409, {"error": {"message": "already here, or on its way"}}
+                self.coming[ident] = self.now()
+            elif what == "delete":
+                self.coming.pop(ident, None)
+                self.here.pop(ident, None)
+            elif ident not in self.here:
+                return 409, {"error": {"message": "not downloaded yet"}}
+            elif what == "stop":
+                self.here[ident] = None
+            elif self.here[ident] is None:
+                if sum(self.known[i]["npu_usage"] for i in self.running() + [ident]) > 100:
+                    return 503, {"error": {"message": "Not enough NPU memory."}}
+                self.here[ident] = self.now()
+            return 200, {"ok": True}
 
 
 class Standin(ThreadingHTTPServer):
@@ -41,6 +145,8 @@ class Standin(ThreadingHTTPServer):
         self.speech_quiet_s = 0.0  # silence before the audio
         self.speech_cut = False  # send some audio, then hang up on a promised length
         self.music = None  # bytes the music route returns; None: no music model is loaded (503)
+        self.shelf = None  # a Shelf: models that come and go; None: always the same one
+        self.busy = {}  # model -> chats it is answering now
         self.lock = threading.Lock()
 
     def handle_error(self, request, client_address):
@@ -62,8 +168,9 @@ def make(port: int = 0, key: str = KEY) -> Standin:
     return Standin(port, key)
 
 
-def start(port: int = 0, key: str = KEY) -> Standin:
+def start(port: int = 0, key: str = KEY, shelf: Optional[Shelf] = None) -> Standin:
     srv = make(port, key)
+    srv.shelf = shelf
     threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
     return srv
 
@@ -126,7 +233,11 @@ class _Handler(BaseHTTPRequestHandler):
             srv.requests.append((self.command, self.path, {k.lower(): v for k, v in self.headers.items()}, body))
         if self.headers.get("Authorization") != "Bearer " + srv.key:
             return self._reply(401, {"error": {"message": "bad key"}})
-        path, host = self.path, (self.headers.get("Host") or "").split(":")[0]
+        path, host = self.path.replace("/api/v1/models/?including_downloading=true", "/api/v1/models/"), (self.headers.get("Host") or "").split(":")[0]
+        if srv.shelf:
+            got = self._on_the_shelf(path)
+            if got:
+                return self._reply(*got)
         if self.command == "GET":
             if path == "/v1/status":
                 if host != CONNECTOR_HOST:
@@ -153,7 +264,14 @@ class _Handler(BaseHTTPRequestHandler):
                     return
                 if srv.refuse:
                     return self._reply(srv.refuse[0], srv.refuse[1])
-                return self._chat(body)
+                ident = json.loads(body).get("model") or MODEL["id"]
+                with srv.lock:
+                    srv.busy[ident] = srv.busy.get(ident, 0) + 1
+                try:
+                    return self._chat(body)
+                finally:
+                    with srv.lock:
+                        srv.busy[ident] -= 1
             if path == "/v1/music/generate/wav":
                 if srv.music is None:
                     return self._reply(503, {"error": {"message": "No suitable model is currently running.",
@@ -168,6 +286,21 @@ class _Handler(BaseHTTPRequestHandler):
         self._reply(404, {"error": "no such thing"})
 
     do_GET = do_POST = do_DELETE = _handle
+
+    def _on_the_shelf(self, path):
+        shelf = self.server.shelf
+        if self.command == "GET":
+            return {"/api/v1/models/": lambda: (200, {"object": "list", "data": shelf.models(self.path != path)}),
+                    "/api/v1/models/online_models": lambda: (200, shelf.store()),
+                    "/api/v1/models/running": lambda: (200, {"running": shelf.running(), "pending": []}),
+                    "/api/v1/npu/status": lambda: (200, shelf.npu(dict(self.server.busy)))}.get(path, lambda: None)()
+        if not path.startswith("/api/v1/models/"):
+            return None
+        rest = unquote(path[len("/api/v1/models/"):])
+        if self.command == "DELETE":
+            return shelf.do("delete", rest)
+        ident, _, what = rest.rpartition("/")
+        return shelf.do(what, ident) if what in ("download", "start", "stop") else None
 
     def _chat(self, body: bytes):
         srv = self.server

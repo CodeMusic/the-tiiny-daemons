@@ -1,28 +1,35 @@
 // Regular mode's three tabs. Each stays as it was left while another is looked at. All words DRAFT.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Keyboard, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { Gateway } from '../net/gateway';
-import type { Settings } from '../store/settings';
+import type { Change, Settings } from '../store/settings';
 import { colour } from '../theme/theme';
 import { Chat } from './Chat';
-import { Home } from './Home';
-import { Page, Title, Words } from './parts';
+import { SettingsTab } from './Settings';
+import { Tiiny } from './Tiiny';
+import { useHome } from './useHome';
 
-type Props = { gateway: Gateway, settings: Settings, onPairAgain: () => void };
+import '../tiiny/awake';
+
+type Props = { gateway: Gateway, settings: Settings, onChange: (change: Change) => void, onPairAgain: () => void };
 
 const TABS = ['CHAT', 'TIINY', 'SETTINGS'] as const;
 type Tab = (typeof TABS)[number];
 
-export function Tabs({ gateway, settings, onPairAgain }: Props) {
+export function Tabs({ gateway, settings, onChange, onPairAgain }: Props) {
   const [tab, setTab] = useState<Tab>('CHAT');
   const { bottom } = useSafeAreaInsets();
 
+  const home = useHome(gateway, tab);
+  const kind = home.status?.kind ?? settings.kind;
+  useEffect(() => { if (kind !== settings.kind) onChange({ kind }); }, [kind]);
+
   const panes: Record<Tab, React.ReactNode> = {
-    CHAT: <Chat gateway={gateway} settings={settings} />,
-    TIINY: <Page><Title>Your Tiiny</Title><Words>What is on your Tiiny will be shown here.</Words></Page>,
-    SETTINGS: <Home gateway={gateway} daemons={settings.daemons} onPairAgain={onPairAgain} />,
+    CHAT: <Chat gateway={gateway} settings={settings} up={tab === 'CHAT'} />,
+    TIINY: <Tiiny gateway={gateway} owner={kind === 'owner'} up={tab === 'TIINY'} />,
+    SETTINGS: <SettingsTab gateway={gateway} settings={settings} home={home} up={tab === 'SETTINGS'} onChange={onChange} onPairAgain={onPairAgain} />,
   };
   const go = (to: Tab) => {
     Keyboard.dismiss();

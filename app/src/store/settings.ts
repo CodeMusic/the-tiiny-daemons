@@ -13,6 +13,9 @@ export type Settings = {
   mind: MindConfig;
 };
 
+/** Some of them anew; or a function, given those kept now, that says which. */
+export type Change = Partial<Settings> | ((now: Settings) => Partial<Settings>);
+
 /** Where they are kept: SQLite on the phone (store/db.ts), a Map in the tests. */
 export type Keep = { get(name: string): string | null, set(name: string, value: string): void };
 

@@ -160,7 +160,7 @@ class Refused(Door):
 
 class Tiiny(Door):
     def test_each_listed_read_reaches_the_right_path(self):
-        for route, up in [("models", "/api/v1/models/"), ("store", "/api/v1/models/online_models"),
+        for route, up in [("models", "/api/v1/models/?including_downloading=true"), ("store", "/api/v1/models/online_models"),
                           ("npu", "/api/v1/npu/status"), ("agents", "/api/services")]:
             self.assertEqual(self.call("GET", "/tiiny/" + route, key=self.chat_key)[0], 200, route)
             self.assertEqual(len(self.tiiny.seen(up)), 1, up)

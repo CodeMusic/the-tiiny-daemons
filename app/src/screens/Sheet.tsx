@@ -1,0 +1,26 @@
+import type { ReactNode } from 'react';
+import { Modal, StyleSheet, Text, View } from 'react-native';
+
+import { colour } from '../theme/theme';
+import { Action } from './Bubble';
+
+/** Something that comes up over the screen, until it is done with. */
+export function Sheet({ title, up, onClose, children }: { title: string, up: boolean, onClose: () => void, children: ReactNode }) {
+  return (
+    <Modal visible={up} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+      <View style={styles.sheet}>
+        <View style={styles.head}>
+          <Text style={styles.title} accessibilityRole="header">{title}</Text>
+          <Action label="Done" onPress={onClose} />
+        </View>
+        {children}
+      </View>
+    </Modal>
+  );
+}
+
+const styles = StyleSheet.create({
+  sheet: { flex: 1, backgroundColor: colour.page },
+  head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: 20, paddingBottom: 8 },
+  title: { flexShrink: 1, fontSize: 22, fontWeight: '700', color: colour.text },
+});

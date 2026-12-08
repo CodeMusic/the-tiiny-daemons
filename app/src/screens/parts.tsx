@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, type TextInputProps } from 'react-native';
 
 import { colour } from '../theme/theme';
 
@@ -31,8 +31,8 @@ export function Field({ label, wrong, ...input }: { label: string, wrong?: boole
         autoCorrect={false}
         spellCheck={false}
         placeholderTextColor={colour.faint}
-        style={[styles.input, wrong && styles.wrong]}
         {...input}
+        style={[styles.input, input.multiline && styles.tall, wrong && styles.wrong]}
       />
     </View>
   );
@@ -80,6 +80,63 @@ export function Rows({ rows }: { rows: { name: string, note?: string, good?: boo
   );
 }
 
+/** Some rows under a heading, and what there is to say of them. */
+export function Section({ title, note, children }: { title: string, note?: string | null, children: ReactNode }) {
+  return (
+    <View style={styles.section}>
+      <Text style={styles.heading} accessibilityRole="header">{title}</Text>
+      <View style={styles.card}>{children}</View>
+      {note && <Small>{note}</Small>}
+    </View>
+  );
+}
+
+type LineProps = { name: string, note?: string, first?: boolean, good?: boolean, link?: boolean, onPress?: () => void };
+
+/** One row: something to read, or to press. */
+export function Line({ name, note, first, good, link, onPress }: LineProps) {
+  return (
+    <Pressable
+      accessibilityRole={onPress ? 'button' : 'text'} accessibilityLabel={note ? `${name}, ${note}` : name} disabled={!onPress} onPress={onPress}
+      style={({ pressed }) => [styles.row, !first && styles.rowLine, pressed && styles.faded]}
+    >
+      <Text style={[styles.rowName, link && styles.plainText]}>{name}</Text>
+      {note && <Text style={[styles.rowNote, styles.rowEnd, good && { color: colour.good }]} numberOfLines={2}>{note}</Text>}
+      {onPress && !link && <Text style={styles.rowMore}>{'›'}</Text>}
+    </Pressable>
+  );
+}
+
+export function SwitchLine({ name, note, first, on, onChange }: { name: string, note?: string, first?: boolean, on: boolean, onChange: (on: boolean) => void }) {
+  return (
+    <View style={[styles.row, !first && styles.rowLine]}>
+      <View style={styles.rowWords}>
+        <Text style={styles.rowTitle}>{name}</Text>
+        {note && <Small>{note}</Small>}
+      </View>
+      <Switch accessibilityLabel={name} value={on} onValueChange={onChange} />
+    </View>
+  );
+}
+
+/** How far along something is, 0 to 1. */
+export function Bar({ label, fraction }: { label: string, fraction: number }) {
+  const percent = Math.floor(Math.min(Math.max(fraction, 0), 1) * 100);
+  return (
+    <View style={styles.bar} accessible accessibilityRole="progressbar" accessibilityLabel={label} accessibilityValue={{ min: 0, max: 100, now: percent }}>
+      <View style={[styles.barIn, { width: `${percent}%` }]} />
+    </View>
+  );
+}
+
+/** Asks, and waits to be told. */
+export const confirm = (title: string, what: string, yes: string, bad = false): Promise<boolean> => new Promise((tell) => {
+  Alert.alert(title, what, [
+    { text: 'Cancel', style: 'cancel', onPress: () => tell(false) },
+    { text: yes, style: bad ? 'destructive' : 'default', onPress: () => tell(true) },
+  ]);
+});
+
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colour.page },
   inside: { padding: 20, gap: 18 },
@@ -91,6 +148,7 @@ const styles = StyleSheet.create({
     backgroundColor: colour.card, color: colour.text, fontSize: 17, minHeight: 48, paddingHorizontal: 14, paddingVertical: 12,
     borderRadius: 12, borderWidth: 1, borderColor: 'transparent',
   },
+  tall: { minHeight: 120, maxHeight: 260, lineHeight: 22 },
   wrong: { borderColor: colour.bad },
   button: { minHeight: 50, borderRadius: 14, paddingHorizontal: 16, flexDirection: 'row', gap: 10, alignItems: 'center', justifyContent: 'center' },
   filled: { backgroundColor: colour.tint },
@@ -104,5 +162,13 @@ const styles = StyleSheet.create({
   row: { minHeight: 48, paddingHorizontal: 14, paddingVertical: 12, flexDirection: 'row', gap: 12, alignItems: 'center' },
   rowLine: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colour.line },
   rowName: { fontSize: 17, color: colour.text, flex: 1 },
+  rowTitle: { fontSize: 17, color: colour.text },
+  rowWords: { flex: 1, gap: 2 },
+  rowEnd: { flexShrink: 1, textAlign: 'right' },
+  rowMore: { fontSize: 20, color: colour.faint },
+  section: { gap: 8 },
+  heading: { fontSize: 20, fontWeight: '700', color: colour.text },
+  bar: { height: 8, borderRadius: 4, overflow: 'hidden', backgroundColor: colour.fill },
+  barIn: { height: 8, borderRadius: 4, backgroundColor: colour.tint },
   rowNote: { fontSize: 15, color: colour.soft },
 });

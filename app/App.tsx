@@ -1,6 +1,6 @@
 // Which screen is showing: Connect until this phone is paired, "Do you play DAEMONS?" once, then the tabs.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { StatusBar, View } from 'react-native';
+import { Alert, StatusBar, View } from 'react-native';
 import { initialWindowMetrics, SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { Gateway } from './src/net/gateway';
@@ -9,7 +9,7 @@ import { Connect, type Paired } from './src/screens/Connect';
 import { Tabs } from './src/screens/Tabs';
 import { keep } from './src/store/db';
 import { forgetKey, loadKey, saveKey } from './src/store/key';
-import { loadSettings, saveSettings, type Settings } from './src/store/settings';
+import { loadSettings, saveSettings, type Change } from './src/store/settings';
 import { colour } from './src/theme/theme';
 
 const ASKED = 'asked-daemons';
@@ -25,10 +25,19 @@ export default function App() {
   const [revokes, setRevokes] = useState(0);
   const current = useRef<Gateway | null>(null);
 
-  const change = (part: Partial<Settings>) => {
-    const next = { ...loadSettings(keep), ...part };
+  const change = (part: Change) => {
+    const now = loadSettings(keep);
+    const next = { ...now, ...(typeof part === 'function' ? part(now) : part) };
     saveSettings(keep, next);
     setSettings(next);
+  };
+
+  const changeOrSay = (part: Change) => {
+    try {
+      change(part);
+    } catch {
+      Alert.alert('Not kept', "This iPhone couldn't keep that. Check that it has room left."); // DRAFT
+    }
   };
 
   const open = useCallback((url: string, key: string): Gateway => {
@@ -90,7 +99,7 @@ export default function App() {
   } else if (ready && gateway && !asked) {
     screen = <AskDaemons onAnswer={answered} />;
   } else if (ready && gateway) {
-    screen = <Tabs gateway={gateway} settings={settings} onPairAgain={() => setPairing(true)} />;
+    screen = <Tabs gateway={gateway} settings={settings} onChange={changeOrSay} onPairAgain={() => setPairing(true)} />;
   }
   return (
     <SafeAreaProvider initialMetrics={initialWindowMetrics}>

@@ -22,6 +22,11 @@
         }
       }
     },
-    "plugins": ["./plugins/withScenes", ["expo-secure-store", { "faceIDPermission": false }], "expo-sqlite"]
+    "plugins": [
+      "./plugins/withScenes",
+      ["expo-secure-store", { "faceIDPermission": false }],
+      "expo-sqlite",
+      ["expo-image-picker", { "photosPermission": false, "cameraPermission": false, "microphonePermission": false }]
+    ]
   }
 }

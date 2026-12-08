@@ -22,7 +22,7 @@ const AT_ONCE = 30; // messages drawn, until earlier ones are asked for
 const NEAR = 40; // this close to the end is at it
 const CUT_OFF = 'This answer was cut off.';
 
-export function Chat({ gateway, settings }: { gateway: Gateway, settings: Settings }) {
+export function Chat({ gateway, settings, up }: { gateway: Gateway, settings: Settings, up: boolean }) {
   const [thread, setThread] = useState<number | null>(() => chats.threads(MODE)[0]?.id ?? null);
   const [newModel, setNewModel] = useState(''); // for a conversation not begun yet
   const [picks, setPicks] = useState(0);
@@ -30,7 +30,7 @@ export function Chat({ gateway, settings }: { gateway: Gateway, settings: Settin
   const [deletes, setDeletes] = useState(0);
   const [draft, setDraft] = useState('');
   const [thinkingOn, setThinkingOn] = useState(() => keep.get(THINKING) === 'yes');
-  const { models, away, look } = useModels(gateway);
+  const { models, away, look } = useModels(gateway, up);
   const rounds = useSyncExternalStore(answers.subscribe, answers.rounds);
   const { top } = useSafeAreaInsets();
   const { fontScale } = useWindowDimensions();
@@ -131,8 +131,8 @@ export function Chat({ gateway, settings }: { gateway: Gateway, settings: Settin
   );
 }
 
-/** The Tiiny's models: looked for at the start, on coming back to the app, and when asked. `models` is null until once found. */
-function useModels(gateway: Gateway) {
+/** The Tiiny's models: looked for on coming to this tab (another may have loaded one), on coming back to the app, and when asked. `models` is null until once found. */
+function useModels(gateway: Gateway, up: boolean) {
   const [models, setModels] = useState<Model[] | null>(null);
   const [away, setAway] = useState(false);
   const current = useRef(gateway);
@@ -144,8 +144,8 @@ function useModels(gateway: Gateway) {
       () => { if (mine()) setAway(true); },
     );
   }, [gateway]);
+  useEffect(() => { if (up) look(); }, [look, up]);
   useEffect(() => {
-    look();
     const back = AppState.addEventListener('change', (state) => { if (state === 'active') look(); });
     return () => back.remove();
   }, [look]);

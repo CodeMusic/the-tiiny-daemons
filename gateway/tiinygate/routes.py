@@ -42,7 +42,7 @@ _MODEL_ONE = re.compile(r"^/tiiny/models/(.+)$")
 _UPSTREAM = {
     "chat": "/v1/chat/completions",
     "speech": "/v1/audio/speech",
-    "models": "/api/v1/models/",
+    "models": "/api/v1/models/?including_downloading=true",  # without it, a download in flight is not listed
     "store": "/api/v1/models/online_models",
     "npu": "/api/v1/npu/status",
     "agents": "/api/services",

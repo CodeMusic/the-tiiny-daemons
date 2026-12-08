@@ -10,11 +10,11 @@ export type Mind = { name: string, ok: boolean, leavesHome: boolean, think: bool
 
 // The Tiiny's own rows, passed on as they are: only what every row was seen to have is promised (docs/tiiny-api.md).
 export type Model = {
-  id: string, display_name?: string, type?: string, size?: number, status?: string, progress?: number, npu_usage?: number,
+  id: string, display_name?: string, type?: string, params?: string, size?: number, status?: string, progress?: number, npu_usage?: number,
   thinking?: { supported?: boolean, toggleable?: boolean, enabled_by_default?: boolean },
 };
 export type StoreModel = {
-  model_id: string, name?: string, type?: string, status?: string, progress?: number, npu_usage?: number,
+  model_id: string, name?: string, type?: string, params?: string, status?: string, progress?: number, npu_usage?: number,
   tags?: { tag_name?: string, size?: number, status?: string, progress?: number }[],
 };
 export type Npu = {
