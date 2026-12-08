@@ -370,6 +370,11 @@ class Songs(harness.Home):
         self.assertEqual((got["state"], got["error"]), ("failed", "no mind could make the song"))
         self.assertNotIn("SECRET", json.dumps(got))
 
+    def test_a_chat_only_phone_never_reaches_a_mind_that_leaves_home(self):
+        self.key = self.other_key
+        job, got = self.finish(self.song({"X-Allow": "world"}))
+        self.assertEqual((got["state"], self.ace.requests), ("failed", []))
+
     def test_a_mind_that_leaves_home_needs_world(self):
         job, got = self.finish(self.song())  # default allow: home
         self.assertEqual(got["state"], "failed")

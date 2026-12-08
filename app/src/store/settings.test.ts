@@ -23,7 +23,7 @@ describe('settings', () => {
   it('come back as they were kept', () => {
     const s = defaultSettings();
     s.url = 'https://a.example';
-    s.kind = 'chat';
+    s.kind = 'owner';
     s.daemons = true;
     s.daemon = 343;
     s.away.world = true;
@@ -31,6 +31,16 @@ describe('settings', () => {
     s.experiments = true;
     saveSettings(keep, s);
     expect(loadSettings(keep)).toEqual(s);
+  });
+
+  it("let only an owner's words leave home, whatever was turned on before", () => {
+    for (const [kind, world] of [['owner', true], ['chat', false], [null, false]] as const) {
+      const s = { ...defaultSettings(), kind, away: { home: true, world: true, phone: true } };
+      saveSettings(keep, s);
+      expect(loadSettings(keep).away).toEqual({ home: true, world, phone: true });
+      kept.set('settings', JSON.stringify(s)); // as a build before this one kept it
+      expect(loadSettings(keep).away.world).toBe(world);
+    }
   });
 
   it('kept by an older build, they gain what is new', () => {

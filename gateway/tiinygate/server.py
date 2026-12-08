@@ -26,7 +26,7 @@ MAX_REPLY = 20000  # characters of a command's reply
 KEEPALIVE_S = 15
 POLL_S = 0.5
 CONNECTOR_HOST = "connector.api.tiiny"
-PAIRING = "pairing"  # one name for every caller: they all arrive from the tunnel, and Limiter never forgets a name
+PAIRING, KEYS = "pairing", "keys"  # one name for every caller: they all arrive from the tunnel, and Limiter never forgets a name
 
 
 def default_log(line: str) -> None:
@@ -169,6 +169,9 @@ class Handler(BaseHTTPRequestHandler):
             self.server.told_unreadable = False
             if phone is None:
                 self.close_connection = True
+                if not self.server.limiter.ok(KEYS):  # looked at only now: a good key always gets in, whatever a stranger does
+                    return self._json(429, {"error": "too many wrong keys; wait a while"}, [("Retry-After", "600")])
+                self.server.limiter.failed(KEYS)
                 return self._json(401, {"error": "no valid key"})
             self._who = phone.kind
             if route.kind == "owner" and phone.kind != "owner":
@@ -191,6 +194,11 @@ class Handler(BaseHTTPRequestHandler):
         scheme, _, key = head.partition(" ")
         key = key.strip()
         return key if scheme.lower() == "bearer" and 0 < len(key) <= 200 else ""
+
+    def _allow(self, phone) -> str:
+        """How far this request may go. Out of the home only for an owner's phone, whatever a phone says."""
+        allow = minds.clean_allow(self.headers.get("X-Allow"))
+        return "home" if allow == "world" and phone.kind != "owner" else allow
 
     def _body(self, limit: int) -> Optional[bytes]:
         """The request body, or None after answering 4xx (and hanging up, since the body is left unread)."""
@@ -331,8 +339,7 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(req, dict):
             return self._json(400, {"error": "send a JSON object"})
         try:  # X-Task is ignored here: the route says it is speech
-            up = self.server.open_speech(self.server, req, allow=minds.clean_allow(self.headers.get("X-Allow")),
-                                         gone=self._gone)
+            up = self.server.open_speech(self.server, req, allow=self._allow(phone), gone=self._gone)
         except minds.Cancelled:
             self._note = "hangup"
             self.close_connection = True
@@ -376,7 +383,7 @@ class Handler(BaseHTTPRequestHandler):
             song = songs.parse(req)
         except ValueError as e:  # parse's messages are its own words, never the caller's
             return self._json(400, {"error": str(e)})
-        allow = minds.clean_allow(self.headers.get("X-Allow"))
+        allow = self._allow(phone)
         cfg, health = srv.config, srv.health
 
         def work(report):
@@ -511,7 +518,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {"error": "send a JSON object"})
         joined = req.get("stream") is not True  # OpenAI's default: no stream asked, one answer
         req["stream"] = True  # always: a silent Tiiny is kept alive by its stream, never by one long answer
-        allow, task = minds.clean_allow(self.headers.get("X-Allow")), minds.clean_task(self.headers.get("X-Task"))
+        allow, task = self._allow(phone), minds.clean_task(self.headers.get("X-Task"))
         try:
             up = self.server.open_chat(self.server, req, allow=allow, task=task, gone=self._gone)
         except minds.Cancelled:  # the phone left while the gateway was choosing; whoever was asked has been let go

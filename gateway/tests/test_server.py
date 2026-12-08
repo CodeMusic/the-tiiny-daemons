@@ -128,6 +128,33 @@ class Keys(Door):
             self.assertEqual((seen[0], seen[1]), (method, up))
             self.assertEqual(seen[2]["authorization"], "Bearer " + standin.KEY)
 
+    def test_wrong_keys_are_429_after_ten_and_a_good_key_always_passes(self):
+        for i in range(10):
+            self.assertEqual(self.call("GET", "/status", key="wrong-%d" % i)[0], 401)
+        for key in ("wrong-again", None):
+            c = self.conn()
+            c.request("GET", "/status", headers={"Authorization": "Bearer " + key} if key else {})
+            r = c.getresponse()
+            said = json.loads(r.read())
+            self.assertEqual((r.status, r.getheader("Retry-After")), (429, "600"))
+            self.assertNotEqual(said, {"error": "no valid key"})
+        for key in (self.owner_key, self.chat_key):
+            self.assertEqual(self.call("GET", "/status", key=key)[0], 200)
+        code = self.phones.code("chat")  # and pairing has a count of its own
+        self.assertEqual(self.call("POST", "/pair", {"code": code, "name": "x"})[0], 200)
+
+    def test_wrong_keys_never_keep_more_than_a_handful_of_times_or_make_the_wait_longer(self):
+        now = [1000.0]
+        self.gate.limiter.now = lambda: now[0]
+        for i in range(60):
+            self.call("GET", "/status", key="wrong-%d" % i)
+            now[0] += 1
+        kept = self.gate.limiter
+        self.assertLessEqual(len(kept._failures), 2)
+        self.assertLessEqual(sum(len(q) for q in kept._failures.values()), 10)
+        now[0] = 1000.0 + 9 + 601
+        self.assertEqual(self.call("GET", "/status", key="wrong")[0], 401)
+
     def test_phones_file_unreadable_fails_closed(self):
         with open(self.phones.path, "w") as f:
             f.write("{ this is not json")

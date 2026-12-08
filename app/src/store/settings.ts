@@ -60,6 +60,7 @@ function known(found: unknown): Settings {
   const out = like(defaultSettings(), found);
   const { kind, commandsOff } = (found ?? {}) as Partial<Settings>;
   out.kind = kind === 'owner' || kind === 'chat' ? kind : null;
+  if (out.kind !== 'owner') out.away.world = false; // the gateway lets no other phone's words leave home
   out.commandsOff = Array.isArray(commandsOff) ? commandsOff.filter((id) => typeof id === 'string') : [];
   return out;
 }

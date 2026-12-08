@@ -27,9 +27,8 @@ export default function App() {
 
   const change = (part: Change) => {
     const now = loadSettings(keep);
-    const next = { ...now, ...(typeof part === 'function' ? part(now) : part) };
-    saveSettings(keep, next);
-    setSettings(next);
+    saveSettings(keep, { ...now, ...(typeof part === 'function' ? part(now) : part) });
+    setSettings(loadSettings(keep));
   };
 
   const changeOrSay = (part: Change) => {

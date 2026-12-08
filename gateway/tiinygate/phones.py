@@ -154,7 +154,7 @@ class Phones:
 
 
 class Limiter:
-    """Failures of one kind of attempt (pairing, as a whole): ten in ten minutes block it for ten minutes."""
+    """Failures of one kind of attempt (pairing, or wrong keys, as a whole): ten in ten minutes block it for ten minutes."""
 
     def __init__(self, now=time.time):
         self.now = now

@@ -48,7 +48,7 @@ class Home(unittest.TestCase):
         threading.Thread(target=self.gate.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
         self.addCleanup(self._stop_gate)
         self.port = self.gate.server_address[1]
-        self.key = self.phones.pair(self.phones.code("chat"), "Phone One")[0]
+        self.key = self.phones.pair(self.phones.code("owner"), "Phone One")[0]
         self.other_key = self.phones.pair(self.phones.code("chat"), "Phone Two")[0]
 
     def _stop_gate(self):
@@ -72,15 +72,15 @@ class Home(unittest.TestCase):
         data = r.read()
         return r.status, {k.lower(): v for k, v in r.getheaders()}, data
 
-    def chat(self, headers=None, **req):
+    def chat(self, headers=None, key=None, **req):
         body = dict(model="phone-model", messages=[{"role": "user", "content": "hi"}], stream=True)
         body.update(req)
-        return self.ask("POST", "/v1/chat/completions", body, headers)
+        return self.ask("POST", "/v1/chat/completions", body, headers, key)
 
-    def speak(self, headers=None, **req):
+    def speak(self, headers=None, key=None, **req):
         body = dict(model="phone-voice", input="hello there", voice="daemon-voice", instructions="a small clear voice")
         body.update(req)
-        return self.ask("POST", "/v1/audio/speech", body, headers)
+        return self.ask("POST", "/v1/audio/speech", body, headers, key)
 
     def logged(self, n, timeout=5):
         """The log once it holds n lines: the gateway writes a request's line just after the reply is finished, so a

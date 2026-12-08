@@ -104,7 +104,7 @@ export function SettingsTab({ gateway, settings, home, commands, up, onChange, o
 
       {settings.daemons && daemon && <Talk daemon={daemon} />}
 
-      <Away away={away} home={home} onChange={onChange} />
+      <Away away={away} owner={settings.kind === 'owner'} home={home} onChange={onChange} />
 
       <Commands home={commands} off={settings.commandsOff} onChange={onChange} />
 
@@ -170,7 +170,7 @@ function Talk({ daemon }: { daemon: Daemon }) {
   );
 }
 
-function Away({ away, home, onChange }: { away: Settings['away'], home: Home, onChange: Props['onChange'] }) {
+function Away({ away, owner, home, onChange }: { away: Settings['away'], owner: boolean, home: Home, onChange: Props['onChange'] }) {
   const [able, setAble] = useState(true);
   useEffect(() => { (phoneMind?.available() ?? Promise.resolve(false)).then(setAble, () => setAble(false)); }, []);
 
@@ -187,9 +187,9 @@ function Away({ away, home, onChange }: { away: Settings['away'], home: Home, on
   };
 
   return (
-    <Section title="If the Tiiny is away" note="Who may answer or speak instead. An answer that isn't your Tiiny's says whose it is.">
+    <Section title="If the Tiiny is away" note={`Who may answer or speak instead. An answer that isn't your Tiiny's says whose it is.${owner ? '' : ' This phone can only chat, so nothing you say is sent to a mind that leaves home.'}`}>
       <SwitchLine first name="Other minds at home" note={who(false)} on={away.home} onChange={(on) => set(on ? { home: true } : { home: false, world: false })} />
-      <SwitchLine name="Minds that leave home" note={`Your words go out over the internet, to somebody else's computers. ${who(true)}`.trim()} on={away.world} onChange={setWorld} />
+      {owner && <SwitchLine name="Minds that leave home" note={`Your words go out over the internet, to somebody else's computers. ${who(true)}`.trim()} on={away.world} onChange={setWorld} />}
       <SwitchLine name="This iPhone" note={able ? "Apple's AI and the iPhone's own voice, on the phone itself. Nothing is sent." : "The iPhone's own voice. Its own AI can't be used now."} on={away.phone} onChange={(phone) => set({ phone })} />
     </Section>
   );

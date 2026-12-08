@@ -142,6 +142,17 @@ class Falling(harness.Home):
         status, h, _ = self.chat({"X-Allow": "world"})
         self.assertEqual((status, h["x-mind"]), (200, "Beta"))
 
+    def test_a_chat_only_phone_never_reaches_a_mind_that_leaves_home(self):
+        self.tiiny.refuse = self.alpha.refuse = (503, {"error": "busy"})
+        self.tiiny.speech_refuse = self.alpha.speech_refuse = (503, {"error": "busy"})
+        for ask in (self.chat, self.speak):
+            for allow in ("world", " World "):
+                self.assertEqual(ask({"X-Allow": allow}, key=self.other_key)[0], 503)
+        self.assertEqual(self.beta.requests, [])
+        self.alpha.refuse = None  # but one at home, yes
+        status, h, _ = self.chat({"X-Allow": "world"}, key=self.other_key)
+        self.assertEqual((status, h["x-mind"]), (200, "Alpha"))
+
     def test_allow_tiiny_means_the_tiiny_only(self):
         self.tiiny.refuse = (503, {"error": "busy"})
         self.assertEqual(self.chat({"X-Allow": "tiiny"})[0], 503)
