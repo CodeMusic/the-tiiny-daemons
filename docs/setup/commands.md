@@ -97,7 +97,8 @@ it isn't at first. To keep them from every phone, untick *Let phones use experim
 
 ### Have the daemon sing a song
 
-In DAEMONS mode, your words start a song, just as *sing* and *make a song* already do. The app always asks first, and shows you
+In DAEMONS mode, your words start a song, just as *sing* and *make a song* already do. The rest of your message is what it is
+of, or its words; with no more, you are asked. The app always asks first, and shows you
 the song's words before it is made.
 
 ### Make a video on the Tiiny

@@ -165,7 +165,7 @@ describe('a song at the desk', () => {
 });
 
 describe('what was typed, all the way to the words shown', () => {
-  const type = async (words: string, choice: Choice = 'run', settles = true) => {
+  const type = async (words: string, choice: Choice = 'run', settles = true, commands: Command[] = PHONE_COMMANDS) => {
     const did: string[] = [];
     const none = async () => { throw new Error('nobody is to be asked'); };
     desk.how = {
@@ -182,7 +182,7 @@ describe('what was typed, all the way to the words shown', () => {
       return song && ((_, said) => did.push(`made ${song.lyrics} for ${said}`));
     });
     const sent = await sendTyped(words as Typed, {
-      commands: PHONE_COMMANDS, fresh: async () => PHONE_COMMANDS, gate: { busy: false }, ask, chat: () => did.push('chat'),
+      commands, fresh: async () => commands, gate: { busy: false }, ask, chat: () => did.push('chat'),
       run: (_, said) => begin()?.(1, said),
     });
     return { did, sent };
@@ -200,7 +200,15 @@ describe('what was typed, all the way to the words shown', () => {
     await go(serenade);
     expect(asked).toEqual([]);
     await go({ ...serenade, does: 'song' });
-    expect(asked).toEqual([{ text: 'serenade me' }, 'begun']);
+    expect(asked).toEqual([{ text: 'me' }, 'begun']);
+  });
+  it("and none of that command's own words is sung", async () => {
+    const home: Command = { id: 'h1', name: 'Serenade', match: 'any', rules: [{ test: 'starts', words: 'serenade me' }], confirm: true, does: 'song' };
+    const go = (words: string, settles = true) => type(words, 'run', settles, [home, ...PHONE_COMMANDS]);
+    expect(await go(`serenade me\n${three}`)).toEqual({ sent: true, did: [`words ${three}`, `made ${three} for serenade me\n${three}`] });
+    expect((await go('serenade me\nroses are red\nviolets are blue', false)).did).toEqual(['wrong']); // two lines: a model is asked, and here there is none
+    expect(await go('Serenade me!', false)).toEqual({ sent: false, did: ['about'] });
+    expect((await go(`Sing this:\n${three}`)).did[0]).toBe(`words ${three}`);
   });
   it('thought better of makes nothing', async () => {
     expect(await type(`My lyrics:\n${three}`, 'run', false)).toEqual({ sent: false, did: [`words ${three}`] });

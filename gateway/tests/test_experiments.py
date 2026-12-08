@@ -367,6 +367,23 @@ class Video(Experiments):
         self.tiiny.video_looks = 10 ** 6
         self.failed("too long")
 
+    def test_one_cut_short_is_fetched_again(self):
+        self.tiiny.video_cuts = [(12,), (12, 0, True)]
+        job = self.go(self.c, "film a cat")
+        self.assertEqual((job["state"], job["error"]), ("done", None))
+        self.assertEqual(self.job_file(job)[2], standin.FILM)
+        self.assertEqual(len(self.tiiny.seen("/v1/videos/video-1/content")), 3)
+        self.assertEqual(len(self.made()), 1)
+
+    def test_one_that_drips_is_given_up_in_time(self):
+        self.addCleanup(setattr, self.mod, "WHOLE_S", self.mod.WHOLE_S)
+        self.mod.WHOLE_S = 0.6
+        self.tiiny.video = standin.FILM + bytes(60)
+        self.tiiny.video_cuts = [(12, 0.1)] * 3  # six seconds or more
+        began = time.monotonic()
+        self.failed("too long")
+        self.assertLess(time.monotonic() - began, 3)
+
     def test_the_tiiny_away(self):
         self.gate.config.tiiny_url = "http://127.0.0.1:9"
         self.failed("did not answer")

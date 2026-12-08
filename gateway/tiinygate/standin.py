@@ -182,6 +182,7 @@ class Standin(ThreadingHTTPServer):
         self.music = None  # bytes the music route returns; None: no music model is loaded (503)
         self.video = None  # bytes of the video every request makes; None: no video model is loaded
         self.video_id, self.video_state, self.video_looks = "video-1", "completed", 1  # as it ends, after so many looks
+        self.video_cuts = []  # what _cut is to be told, for each time the file is asked for
         self.video_503, self.video_content, self.video_stumbles = False, None, []  # refuse to begin; a code instead of the file; codes instead of looks
         self.video_looked = 0
         self.shelf = None  # a Shelf: models that come and go; None: always the same one
@@ -362,8 +363,26 @@ class _Handler(BaseHTTPRequestHandler):
         if self.command == "GET" and path == "/v1/videos/video-1/content":
             if srv.video_content:
                 return self._reply(srv.video_content, {"error": "gone"})
+            if srv.video_cuts:
+                return self._cut(*srv.video_cuts.pop(0))
             return self._reply(200, raw=srv.video, ctype="video/mp4")
         self._reply(404, {"error": "no such thing"})
+
+    def _cut(self, upto: int, drip_s: float = 0, chunked: bool = False):
+        """The film, but only its first bytes; or all the rest of them too, one at a time."""
+        film = self.server.video
+        self.close_connection = True
+        self.send_response(200)
+        self.send_header("Content-Type", "video/mp4")
+        self.send_header(*(("Transfer-Encoding", "chunked") if chunked else ("Content-Length", str(len(film)))))
+        self.end_headers()
+        self.wfile.write((b"%x\r\n" % len(film) if chunked else b"") + film[:upto])
+        for i in range(upto, len(film)) if drip_s else ():
+            time.sleep(drip_s)
+            try:
+                self.wfile.write(film[i:i + 1])
+            except OSError:
+                return
 
     def _on_the_shelf(self, path):
         shelf = self.server.shelf

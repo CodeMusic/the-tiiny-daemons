@@ -18,6 +18,7 @@ from . import fsutil
 DEFAULT_ROOT = os.path.join(os.path.expanduser("~"), ".tiiny-daemons", "jobs")
 KEEP_S = 6 * 3600  # a finished job, and its file, are kept this long
 MAX_WAITING = 3  # per kind, behind the one running
+MAX_FILE = 128 * 1024 * 1024  # none bigger is sent
 MAX_KEPT = 40  # finished jobs kept at once; the oldest go first
 _OURS = re.compile(r"^[0-9a-f]{32}$")  # a job's folder: only these are ever cleared
 

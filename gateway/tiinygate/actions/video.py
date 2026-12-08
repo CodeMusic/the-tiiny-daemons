@@ -38,7 +38,7 @@ class MakeVideo(Action):
             path = _path(_begin(tiiny, _loaded(tiiny), rest[:MAX_PROMPT]))
             end = time.monotonic() + WHOLE_S
             _follow(lambda: _look(tiiny, path, report), end)
-            data = _follow(lambda: _content(tiiny, path + "/content"), end)  # at once: it is not kept for long
+            data = _follow(lambda: _content(tiiny, path + "/content", end), end)  # at once: it is not kept for long
         except songs._Failed:
             raise JobError(AWAY) from None
         if data[4:8] != b"ftyp":
@@ -99,8 +99,8 @@ def _look(tiiny, path: str, report):
     return True if state == "completed" else None
 
 
-def _content(tiiny, path: str) -> bytes:
-    status, _, data = songs._call(tiiny, "GET", path, timeout=300, limit=MAX_VIDEO)
+def _content(tiiny, path: str, end: float) -> bytes:
+    status, _, data = songs._call(tiiny, "GET", path, timeout=300, limit=MAX_VIDEO, end=end)
     if status in (404, 410):
         raise JobError(GONE)
     songs._fine(status)

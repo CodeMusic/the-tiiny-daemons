@@ -113,13 +113,16 @@ class _Stumbled(_Failed):
 
 
 def _call(target: minds.Target, method: str, path: str, body: Optional[bytes] = None, *, timeout=ONE_CALL_S,
-          content_type="application/json", limit=1 << 20) -> Tuple[int, str, bytes]:
+          content_type="application/json", limit=1 << 20, end: Optional[float] = None) -> Tuple[int, str, bytes]:
+    """`end`: when it is to be over, if it isn't sooner. Without one, the reply has `timeout` to begin, and again to come in."""
+    if end is not None:
+        timeout = min(timeout, max(0.01, end - time.monotonic()))
     try:
         up = upstream.ask(target.url, target.key, method, path, body, timeout=timeout, content_type=content_type)
     except upstream.UpstreamError:
         raise _Stumbled("unreachable")
     try:
-        return up.status, up.content_type, up.read_all(limit)
+        return up.status, up.content_type, up.read_all(limit, time.monotonic() + timeout if end is None else end)
     except upstream.UpstreamError:
         raise _Stumbled("broke")
     finally:
@@ -168,13 +171,15 @@ def _follow(look):
 
 def _fetch(target: minds.Target, path: str, timeout: int):
     """(content type, bytes) of a song that is made."""
+    end = time.monotonic() + MAX_WAIT_S
+
     def look():
-        status, ctype, data = _call(target, "GET", path, timeout=timeout, limit=MAX_SONG)
+        status, ctype, data = _call(target, "GET", path, timeout=timeout, limit=MAX_SONG, end=end)
         _fine(status)
         if not data:
             raise _Stumbled("empty")
         return ctype, data
-    return _follow(look)
+    return follow(look, end, POLL_S)
 
 
 def _mime(ctype: str, fallback: str) -> str:

@@ -6,6 +6,7 @@ import os
 import queue
 import select
 import socket
+import stat
 import sys
 import threading
 import time
@@ -14,7 +15,7 @@ from typing import Optional
 
 from . import actions as actionsmod, commands as commandsmod, minds, routes, songs, upstream
 from .config import Config
-from .jobs import Busy, JobError, Jobs, Result
+from .jobs import MAX_FILE, Busy, JobError, Jobs, Result
 from .phones import Limiter, Phones
 
 VERSION = 1
@@ -55,6 +56,13 @@ def open_speech(server, request: dict, allow: str = "home", gone=None):
     if stream.status == 200:
         server.health.reached(target.name)
     return stream
+
+
+def _no_link(path: str, flags: int) -> int:
+    """For open(): a link is not followed, nor a pipe waited for."""
+    if not hasattr(os, "O_NOFOLLOW") and os.path.islink(path):  # Windows
+        raise OSError("a link")
+    return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
 
 
 class Gateway(ThreadingHTTPServer):
@@ -380,16 +388,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(409, {"error": "not finished"})
             return self._json(404, {"error": "no such file"})
         try:
-            f = open(got[0], "rb")
+            f = open(got[0], "rb", opener=_no_link)  # what made it may still be at it
         except OSError:
             return self._json(404, {"error": "no such file"})
         with f:
-            self._head(200, got[1], os.fstat(f.fileno()).st_size, [("Cache-Control", "no-store")])
-            while True:
-                piece = f.read(65536)
+            now = os.fstat(f.fileno())
+            if not stat.S_ISREG(now.st_mode) or now.st_size > MAX_FILE:
+                return self._json(404, {"error": "no such file"})
+            self._head(200, got[1], now.st_size, [("Cache-Control", "no-store")])
+            left = now.st_size
+            while left:
+                piece = f.read(min(65536, left))
                 if not piece:
+                    self.close_connection = True  # so the phone isn't left waiting for the rest
                     break
                 self.wfile.write(piece)
+                left -= len(piece)
 
     # ---- the owner's commands: a phone may list them and ask for one, and never make or change one (page.py) ----
     def _do_commands(self, route, body, phone):

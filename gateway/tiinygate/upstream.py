@@ -3,8 +3,12 @@ from __future__ import annotations
 
 import http.client
 import socket
+import time
 from typing import Optional
 from urllib.parse import urlsplit
+
+
+READ_S = 60  # for the whole of a reply to come in, unless told otherwise
 
 
 class UpstreamError(Exception):
@@ -19,7 +23,12 @@ class Upstream:
         self.status = resp.status
         self.content_type = resp.getheader("Content-Type") or "application/octet-stream"
         length = resp.getheader("Content-Length")
-        self.length = int(length) if length and length.isdigit() else None
+        self.length = int(length) if length and length.isdigit() and not resp.chunked else None
+
+    def _waits(self) -> Optional[float]:
+        """How long one read may wait."""
+        sock = self._sock or getattr(self._conn, "sock", None)
+        return sock.gettimeout() if sock is not None else None
 
     def set_timeout(self, seconds: float) -> None:
         """How long one read may wait from now on (the connection was opened with a shorter or longer one)."""
@@ -37,11 +46,20 @@ class Upstream:
         except (OSError, http.client.HTTPException, ValueError) as e:
             raise UpstreamError("read: %s" % type(e).__name__)
 
-    def read_all(self, limit: int = 64 * 1024 * 1024) -> bytes:
+    def read_all(self, limit: int = 64 * 1024 * 1024, end: Optional[float] = None) -> bytes:
+        """The whole of it, or UpstreamError: if it is cut short, or not all here by the time `end` (monotonic)."""
+        end = time.monotonic() + READ_S if end is None else end
+        wait = self._waits()
         out = bytearray()
         while True:
+            left = end - time.monotonic()
+            if left <= 0:
+                raise UpstreamError("reply too slow")
+            self.set_timeout(left if wait is None else min(left, wait))
             b = self.read()
             if not b:
+                if self.length is not None and len(out) < self.length:
+                    raise UpstreamError("reply cut short")
                 return bytes(out)
             out += b
             if len(out) > limit:

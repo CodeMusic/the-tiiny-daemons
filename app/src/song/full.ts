@@ -39,16 +39,34 @@ const LONGEST_S = 120;
 
 export const asked = (text: string): boolean => fits(SONG_COMMAND, text) !== null;
 
-// The first colon that words may come after. In "10:30", one doesn't.
-const COLON = /(?<lyrics>\blyrics[ \t]*:)\s*|:(?=\s|$)/i;
-const HEADS = /(?:^\s*[^\n]*|\n[^\p{L}\p{N}\n]*(?:(?:with|in|here are|and|the|my|these)[ \t]+)*)$/iu; // the first line, or one that is only this
+const LYRICS = /\blyrics[ \t]*:\s*/gi;
+// What may come before it on a line, or in a sentence, that is only a heading.
+const LEAD = /(?:^|[.!?,;])[^\p{L}\p{N}]*(?:(?:with|in|use|using|here[’']?s|here (?:is|are)|these are|and|the|my|these)[ \t]+)*$/iu;
+// What gives the words themselves.
+const GIVES = /\b(?:sing(?: (?:me|us))?(?: (?:this|these|it)(?: song)?)?|like this|it goes|(?:these|this|the|my|with|in|following) (?:words|lines|verses?|text|poem))[ \t]*:(?=\s|$)/i;
+const DETAIL = /^[ \t]*(?:title|style|genre|mood|tempo|key|voice)[ \t]*:.*$/gim;
 
 /** The words for a song, if they are in this: after "lyrics:", or three lines or more, less what asks for it. Just as they were. */
 export function lyricsIn(text: string): string | null {
-  const told = COLON.exec(text);
-  if (told?.groups?.lyrics && HEADS.test(text.slice(0, told.index))) return text.slice(told.index + told[0].length).trimEnd() || null;
+  for (const { 0: told, index } of text.matchAll(LYRICS)) {
+    if (heads(text, index, told)) return text.slice(index + told.length).trimEnd() || null;
+  }
   const words = withoutAsking(text);
   return words.split('\n').filter((l) => WORD.test(l)).length >= 3 ? words : null;
+}
+
+/** Whether "lyrics:", here, is a heading: on the first line, on a line that ends with it, or after no more than "here are the". Not once they have begun. */
+function heads(text: string, at: number, told: string): boolean {
+  const before = text.slice(0, at);
+  const start = before.lastIndexOf('\n') + 1;
+  const line = before.slice(start);
+  const gives = GIVES.exec(before);
+  if (gives) {
+    const since = before.slice(gives.index + gives[0].length);
+    const whole = told.includes('\n') ? since.replace(/[^\n]*$/, '') : since.replace(LEAD, '');
+    if (WORD.test(whole.replace(DETAIL, ''))) return false;
+  }
+  return !WORD.test(before.slice(0, start)) || told.includes('\n') || LEAD.test(line);
 }
 
 const SONG = /\b(?:make|write) a song\b/i;

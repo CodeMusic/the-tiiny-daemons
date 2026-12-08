@@ -15,14 +15,13 @@ import tempfile
 import threading
 import time
 
-from ..jobs import JobError, Result
+from ..jobs import MAX_FILE, JobError, Result
 from .. import fsutil
 from . import MEDIA, Action, Field, clean_env
 
 WINDOWS = os.name == "nt"
 DEFAULT_MINUTES, MAX_MINUTES = 5, 60
 MAX_OUTPUT = 1024 * 1024
-MAX_FILE = 128 * 1024 * 1024
 GRACE_S = 2.0  # between asking a script to stop and making it
 _running = set()
 _starting = threading.Lock()  # held while one is started and noted in _running, so none is missed at the end

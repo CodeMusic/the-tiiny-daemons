@@ -67,7 +67,7 @@ export async function sendTyped(said: Typed, { commands, fresh, freshMs = FRESH_
   }
 }
 
-const onPhone = (command: Command): command is PhoneCommand => 'run' in command;
+export const onPhone = (command: Command): command is PhoneCommand => 'run' in command;
 
 /** Whether it is for a song, which is settled on first (song/asking.ts). */
 export const forSong = (command: Command): boolean => (onPhone(command) ? command.id === SONG_COMMAND.id : command.does === 'song');

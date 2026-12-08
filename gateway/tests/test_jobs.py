@@ -3,12 +3,14 @@ import gc
 import io
 import json
 import os
+import socket
 import stat
 import threading
 import time
 import unittest
 import wave
 import weakref
+from unittest import mock
 
 import harness
 import support  # noqa: F401
@@ -478,6 +480,61 @@ class Songs(harness.Home):
         self.assertEqual(self.ask("GET", "/jobs/%s/file" % job, key=self.other_key)[0], 404)
         self.assertEqual(self.ask("GET", "/jobs/nope")[0], 404)
         self.assertEqual(self.ask("GET", "/jobs/%s/file" % job)[0], 200)
+
+    def made_file(self):
+        self.tiiny.music = b"RIFF-tiiny-song"
+        job, _ = self.finish(self.song())
+        return job, self.gate.jobs._jobs[job].path
+
+    @unittest.skipUnless(hasattr(os, "O_NOFOLLOW"), "links")
+    def test_a_file_that_has_become_a_link_is_not_sent(self):
+        job, path = self.made_file()
+        secret = os.path.join(self.tmp.name, "secret")
+        with open(secret, "w") as f:
+            f.write("a secret")
+        os.unlink(path)
+        os.symlink(secret, path)
+        self.assertEqual(self.ask("GET", "/jobs/%s/file" % job)[0], 404)
+
+    def test_a_file_that_has_grown_too_big_is_not_sent(self):
+        job, path = self.made_file()
+        os.truncate(path, 128 * 1024 * 1024 + 1)
+        self.assertEqual(self.ask("GET", "/jobs/%s/file" % job)[0], 404)
+
+    def grows(self, size, then):
+        """What is sent of a file of this size, that becomes `then` as it is sent: (the length it was said to be, the bytes after)."""
+        job, path = self.made_file()
+        os.truncate(path, size)
+        head = server.Handler._head
+
+        def changed(handler, *a, **k):
+            head(handler, *a, **k)
+            os.truncate(path, then)
+
+        with mock.patch.object(server.Handler, "_head", changed):
+            s = socket.create_connection(("127.0.0.1", self.port), timeout=3)
+            self.addCleanup(s.close)
+            s.sendall(("GET /jobs/%s/file HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer %s\r\n\r\n" % (job, self.key)).encode())
+            got = b""
+            s.settimeout(1.5)
+            try:
+                while True:
+                    piece = s.recv(65536)
+                    if not piece:
+                        got += b"<closed>"
+                        break
+                    got += piece
+            except socket.timeout:
+                pass
+        top, _, after = got.partition(b"\r\n\r\n")
+        self.assertIn(b"Content-Length: %d" % size, top)
+        return after
+
+    def test_no_more_of_a_file_is_sent_than_was_said(self):
+        self.assertEqual(len(self.grows(1000, 200000)), 1000)
+
+    def test_one_that_comes_up_short_ends_the_connection(self):
+        self.assertTrue(self.grows(200000, 1000).endswith(b"<closed>"))
 
     def test_a_song_not_yet_made_has_no_file(self):
         self.tiiny.music = b"RIFF-tiiny-song"
