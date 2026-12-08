@@ -26,6 +26,11 @@ class Standin(ThreadingHTTPServer):
         self.first_keepalive = True
         self.quiet_s = 0.0  # silence before anything is sent
         self.closed = threading.Event()  # set when the other side hung up on a chat
+        self.piece_s = 0.0  # pause after each piece
+        self.close_header = False  # answer "Connection: close", as an HTTP/1.0-ish Tiiny would
+        self.die_after = None  # hang up (no closing chunk) after this many pieces
+        self.no_finish = False  # end cleanly but with no finish_reason and no [DONE]
+        self.error_event = None  # send this as an in-stream {"error": ...} event after the pieces
         self.speech = b"RIFF-pretend-audio"
         self.lock = threading.Lock()
 
@@ -96,7 +101,7 @@ class _Handler(BaseHTTPRequestHandler):
             if path == "/api/v1/models/online_models":
                 return self._reply(200, [{"model_id": "Store/Model-2", "status": "not_downloaded", "tags": [{"size": 5}]}])
             if path == "/api/v1/npu/status":
-                return self._reply(200, {"devices": [{"mem_total_mb": 49024.0, "mem_used_mb": 22697.0}]})
+                return self._reply(200, {"sn": "SN-FAKE-0001", "devices": [{"mem_total_mb": 49024.0, "mem_used_mb": 22697.0, "pci_address": "0000:3b:00.0"}], "npu": {"status": "ready"}})
             if path == "/api/services":
                 return self._reply(200, [{"id": "tiinymusic", "status": "stopped", "compose_file": "services: {secret: x}"}])
         if self.command == "POST":
@@ -121,6 +126,9 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-cache")
         self.send_header("Transfer-Encoding", "chunked")
+        if srv.close_header:
+            self.send_header("Connection", "close")
+            self.close_connection = True
         self.end_headers()
         self.wfile.flush()
         try:
@@ -140,9 +148,18 @@ class _Handler(BaseHTTPRequestHandler):
                     if srv.probe_s:
                         self._chunk(b": keep-alive\n\n")
                 event({"content": text})
-            event({}, "stop")
-            self._chunk(b'data: {"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":2}}\n\n')
-            self._chunk(b"data: [DONE]\n\n")
+                if srv.piece_s:
+                    self._wait(srv.piece_s)
+                if srv.die_after is not None and i + 1 >= srv.die_after:
+                    self.connection.shutdown(2)
+                    self.close_connection = True
+                    return
+            if srv.error_event:
+                self._chunk(b"data: " + json.dumps({"error": srv.error_event}).encode() + b"\n\n")
+            elif not srv.no_finish:
+                event({}, "stop")
+                self._chunk(b'data: {"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":2}}\n\n')
+                self._chunk(b"data: [DONE]\n\n")
             self.wfile.write(b"0\r\n\r\n")
         except (BrokenPipeError, ConnectionError):
             srv.closed.set()

@@ -12,8 +12,9 @@ class UpstreamError(Exception):
 
 
 class Upstream:
-    def __init__(self, conn, resp):
+    def __init__(self, conn, resp, sock=None):
         self._conn = conn
+        self._sock = sock  # kept from before getresponse(), which drops conn.sock when the Tiiny says Connection: close
         self._resp = resp
         self.status = resp.status
         self.content_type = resp.getheader("Content-Type") or "application/octet-stream"
@@ -39,16 +40,17 @@ class Upstream:
 
     def close(self) -> None:
         """Safe from another thread: shuts the socket first, so a blocked read wakes up."""
-        sock = getattr(self._conn, "sock", None)
+        sock = self._sock or getattr(self._conn, "sock", None)
         if sock is not None:
             try:
                 sock.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
-        try:
-            self._conn.close()
-        except OSError:
-            pass
+        for thing in (self._resp, self._conn):
+            try:
+                thing.close()
+            except OSError:
+                pass
 
 
 def ask(base: str, key: str, method: str, path: str, body: Optional[bytes] = None,
@@ -64,8 +66,9 @@ def ask(base: str, key: str, method: str, path: str, body: Optional[bytes] = Non
         headers["Content-Type"] = "application/json"
     try:
         conn.request(method, path, body=body, headers=headers)
+        sock = conn.sock
         resp = conn.getresponse()
     except (OSError, http.client.HTTPException) as e:
         conn.close()
         raise UpstreamError("ask: %s" % type(e).__name__)
-    return Upstream(conn, resp)
+    return Upstream(conn, resp, sock)

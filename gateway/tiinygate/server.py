@@ -63,6 +63,7 @@ def make(config: Config, phones: Phones, log=None, limiter: Optional[Limiter] = 
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    timeout = 30  # seconds of silence from a caller (headers, body, or a phone that stopped reading) before the thread is freed
     server_version = "tiiny-daemons"
     sys_version = ""
 
@@ -120,7 +121,7 @@ class Handler(BaseHTTPRequestHandler):
             if route.kind == "owner" and phone.kind != "owner":
                 self.close_connection = True
                 return self._json(403, {"error": "owner phones only"})
-        body = self._body(PAIR_BODY if route.name == "pair" else MAX_BODY)
+        body = self._body(PAIR_BODY if route.kind == "open" else MAX_BODY)
         if body is None:
             return
         getattr(self, "_do_" + route.name, self._model_action)(route, body, phone)
@@ -273,7 +274,7 @@ class Handler(BaseHTTPRequestHandler):
         self._tiiny_json("store")
 
     def _do_npu(self, route, body, phone):
-        self._tiiny_json("npu")
+        self._tiiny_json("npu", _without_identity)
 
     def _do_agents(self, route, body, phone):
         def shape(rows):  # the compose file is large and may hold the device's own settings
@@ -327,60 +328,126 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._head(200, "text/event-stream; charset=utf-8", None,
                        [("Cache-Control", "no-cache"), ("X-Accel-Buffering", "no")])
-        pieces: "queue.Queue" = queue.Queue()
+        pieces: "queue.Queue" = queue.Queue(maxsize=64)  # bounded: a phone that stops reading must not let it grow
+        stop = threading.Event()
+
+        def put(item):
+            while not stop.is_set():
+                try:
+                    pieces.put(item, timeout=0.2)
+                    return
+                except queue.Full:
+                    pass
 
         def pump():
             try:
                 while True:
                     b = up.read(8192)
-                    pieces.put(b)
+                    put(("data", b) if b else ("end", b""))
                     if not b:
                         return
-            except Exception:
-                pieces.put(b"")
+            except Exception as e:
+                put(("err", type(e).__name__))
 
         threading.Thread(target=pump, daemon=True).start()
         beat = b" " if joined else b": keep-alive\n\n"  # whitespace is valid before a JSON document
-        last, buf, skip_blank = time.monotonic(), b"", False
+        last_beat = last_gone = time.monotonic()
+        buf, skip_blank = b"", False
         events = []
-        while True:
-            try:
-                b = pieces.get(timeout=srv.poll_s)
-            except queue.Empty:
-                if self._gone():
-                    self._note = "hangup"
-                    return
-                if time.monotonic() - last >= srv.keepalive_s:
+        seen = {"complete": False, "error": None}
+        try:
+            while True:
+                try:
+                    kind, b = pieces.get(timeout=srv.poll_s)
+                except queue.Empty:
+                    kind, b = None, b""
+                now = time.monotonic()
+                # By elapsed time on every pass, so tokens arriving fast cannot starve either.
+                if now - last_gone >= srv.poll_s:
+                    last_gone = now
+                    if self._gone():
+                        self._note = "hangup"
+                        return
+                if now - last_beat >= srv.keepalive_s:
                     self.wfile.write(beat)
-                    last = time.monotonic()
-                continue
-            end = not b
-            buf += b
-            lines = buf.split(b"\n")
-            buf = b"" if end else lines.pop()
-            if end and lines and lines[-1] == b"":
-                lines.pop()
-            out = bytearray()
-            for line in lines:
-                text = line.rstrip(b"\r")
-                if text.startswith(b":"):  # the Tiiny's own keep-alive: not words, not forwarded
-                    skip_blank = True
+                    last_beat = time.monotonic()
+                if kind is None:
                     continue
-                if text == b"" and skip_blank:
+                if kind == "err":
+                    seen["error"] = "the Tiiny's stream broke"
+                    break
+                end = kind == "end"
+                buf += b
+                lines = buf.split(b"\n")
+                buf = b"" if end else lines.pop()
+                if end and lines and lines[-1] == b"":
+                    lines.pop()
+                out = bytearray()
+                for line in lines:
+                    text = line.rstrip(b"\r")
+                    if text.startswith(b":"):  # the Tiiny's own keep-alive: not words, not forwarded
+                        skip_blank = True
+                        continue
+                    if text == b"" and skip_blank:
+                        skip_blank = False
+                        continue
                     skip_blank = False
-                    continue
-                skip_blank = False
+                    _watch(text, seen)
+                    if joined:
+                        events.append(text)
+                    else:
+                        out += text + b"\n"
+                if out:
+                    self.wfile.write(bytes(out))
+                    last_beat = time.monotonic()
+                if end:
+                    break
+            if seen["error"] is None and not seen["complete"]:
+                seen["error"] = "the answer was cut off"
+            if seen["error"]:
+                self._note = ("cut off: " if seen["error"].startswith(("the answer", "the Tiiny")) else "upstream error: ") + "stream ended badly"
+                message = json.dumps({"error": {"message": seen["error"]}}).encode("utf-8")
                 if joined:
-                    events.append(text)
+                    self.wfile.write(message)
                 else:
-                    out += text + b"\n"
-            if out:
-                self.wfile.write(bytes(out))
-                last = time.monotonic()
-            if end:
-                break
-        if joined:
-            self.wfile.write(json.dumps(_join(events)).encode("utf-8"))
+                    self.wfile.write(b"data: " + message + b"\n\n")
+            elif joined:
+                self.wfile.write(json.dumps(_join(events)).encode("utf-8"))
+        finally:
+            stop.set()
+
+
+def _watch(line: bytes, seen: dict) -> None:
+    """Note whether the stream finished properly (a finish_reason or [DONE]) or carried an error of its own."""
+    if not line.startswith(b"data:"):
+        return
+    payload = line[5:].strip()
+    if payload == b"[DONE]":
+        seen["complete"] = True
+        return
+    try:
+        ev = json.loads(payload)
+    except ValueError:
+        return
+    if not isinstance(ev, dict):
+        return
+    if ev.get("error"):
+        err = ev["error"]
+        seen["error"] = (err.get("message") if isinstance(err, dict) else None) or "the Tiiny reported an error"
+        seen["complete"] = False
+    for ch in ev.get("choices") or []:
+        if isinstance(ch, dict) and ch.get("finish_reason"):
+            seen["complete"] = True
+
+
+def _without_identity(data):
+    """The device's serial number and PCI address stay home (docs/tiiny-api.md)."""
+    if isinstance(data, dict):
+        return {k: _without_identity(v) for k, v in data.items()
+                if k.lower() not in ("sn", "serial") and "pci" not in k.lower() and "serial" not in k.lower()}
+    if isinstance(data, list):
+        return [_without_identity(v) for v in data]
+    return data
 
 
 def _join(lines) -> dict:
@@ -410,7 +477,7 @@ def _join(lines) -> dict:
     if thought:
         message["reasoning_content"] = "".join(thought)
     out = {"id": ident, "object": "chat.completion", "model": model,
-           "choices": [{"index": 0, "message": message, "finish_reason": finish or "stop"}]}
+           "choices": [{"index": 0, "message": message, "finish_reason": finish}]}
     if usage:
         out["usage"] = usage
     return out

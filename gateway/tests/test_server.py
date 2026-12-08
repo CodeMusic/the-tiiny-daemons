@@ -1,4 +1,5 @@
 import contextlib
+import unittest.mock
 import http.client
 import io
 import json
@@ -331,6 +332,119 @@ class Log(Door):
         for secret in (words, self.chat_key, self.owner_key, standin.KEY, "Zed-Name", "WRONGWRO", "Hello"):
             self.assertNotIn(secret, text)
         self.assertIn("POST chat 200 chat", self.log[0])
+
+
+class FixRound1(Door):
+    def post_chat(self, **req):
+        c = self.conn(timeout=10)
+        c.request("POST", "/v1/chat/completions", body=json.dumps(dict(req)),
+                  headers={"Authorization": "Bearer " + self.chat_key})
+        c.my_sock = c.sock  # getresponse() lets go of it when the answer will close the connection
+        return c, c.getresponse()
+
+    def wait_for(self, what, timeout=5):
+        end = time.time() + timeout
+        while not what() and time.time() < end:
+            time.sleep(0.02)
+        return what()
+
+    # 1
+    def test_joined_answer_is_kept_warm_while_tokens_flow(self):
+        self.gate.keepalive_s, self.gate.poll_s = 0.3, 0.2
+        self.tiiny.pieces, self.tiiny.piece_s = ["x"] * 40, 0.05  # a piece every 50 ms for 2 s
+        self.tiiny.first_keepalive, self.tiiny.probe_s = False, None
+        c, r = self.post_chat(stream=False)
+        body = r.read()
+        lead = len(body) - len(body.lstrip(b" "))
+        self.assertGreaterEqual(lead, 3, "no keep-alive beat while tokens flowed")
+        self.assertEqual(json.loads(body)["choices"][0]["message"]["content"], "x" * 40)
+
+    def test_joined_hangup_noticed_while_tokens_flow(self):
+        self.gate.keepalive_s, self.gate.poll_s = 0.5, 0.2
+        self.tiiny.pieces, self.tiiny.piece_s = ["x"] * 200, 0.05
+        self.tiiny.first_keepalive, self.tiiny.probe_s = False, None
+        c, r = self.post_chat(stream=False)
+        time.sleep(0.3)
+        c.my_sock.shutdown(socket.SHUT_RDWR)
+        c.close()
+        self.assertTrue(self.tiiny.closed.wait(4), "the Tiiny's request ran on after the hang-up")
+        self.assertTrue(self.wait_for(lambda: any("hangup" in l for l in self.log)), self.log)
+
+    # 2
+    def test_hangup_closes_upstream_that_answered_connection_close(self):
+        self.gate.poll_s = 0.05
+        self.tiiny.close_header = True
+        gate = self.tiiny.gates[1] = threading.Event()
+        self.addCleanup(gate.set)
+        c, r = self.post_chat(stream=True)
+        while b"Hel" not in r.fp.readline():
+            pass
+        c.my_sock.shutdown(socket.SHUT_RDWR)
+        c.close()
+        self.assertTrue(self.tiiny.closed.wait(4), "upstream stayed open after the hang-up")
+
+    # 3
+    def test_cut_off_stream_says_so(self):
+        self.tiiny.pieces, self.tiiny.die_after = ["x", "x", "x", "x"], 3
+        c, r = self.post_chat(stream=True)
+        body = r.read()
+        self.assertIn(b'"error"', body)
+        self.assertNotIn(b"[DONE]", body)
+        self.assertTrue(any("cut off" in l for l in self.log), self.log)
+
+    def test_cut_off_joined_answer_is_an_error_not_a_stop(self):
+        self.tiiny.pieces, self.tiiny.die_after = ["x", "x", "x", "x"], 3
+        c, r = self.post_chat(stream=False)
+        got = json.loads(r.read())
+        self.assertIn("error", got)
+        self.assertNotIn("stop", json.dumps(got))
+        self.assertTrue(any("cut off" in l for l in self.log), self.log)
+
+    def test_clean_end_with_no_finish_is_a_cut_off_too(self):
+        self.tiiny.no_finish = True
+        got = json.loads(self.post_chat(stream=False)[1].read())
+        self.assertIn("error", got)
+        self.assertNotIn("choices", got)
+
+    def test_in_stream_error_event_is_an_error(self):
+        self.tiiny.error_event = {"message": "model fell over"}
+        got = json.loads(self.post_chat(stream=False)[1].read())
+        self.assertIn("error", got)
+        body = self.post_chat(stream=True)[1].read()
+        self.assertIn(b"model fell over", body)
+
+    # 4
+    def test_a_stalled_caller_is_cut_loose(self):
+        with unittest.mock.patch.object(server.Handler, "timeout", 0.5):
+            s = socket.create_connection(("127.0.0.1", self.port), timeout=4)
+            self.addCleanup(s.close)
+            s.sendall(b"GET /health HTTP/1.1\r\nHost: x\r\nContent-Length: 16000000\r\n\r\nab")
+            t0 = time.time()
+            try:
+                while s.recv(4096):
+                    pass
+            except socket.timeout:
+                self.fail("still waiting after 4 s")
+            self.assertLess(time.time() - t0, 3)
+
+    def test_handler_has_a_socket_timeout(self):
+        self.assertTrue(0 < (server.Handler.timeout or 0) <= 60)
+
+    def test_open_routes_take_only_a_small_body(self):
+        head = b"GET /health HTTP/1.1\r\nHost: x\r\nContent-Length: 100000\r\n\r\n"
+        s = socket.create_connection(("127.0.0.1", self.port), timeout=4)
+        self.addCleanup(s.close)
+        s.sendall(head)
+        self.assertTrue(s.recv(100).startswith(b"HTTP/1.1 413"))
+
+    # 5
+    def test_device_serial_and_pci_address_are_dropped(self):
+        status, data = self.call("GET", "/tiiny/npu", key=self.chat_key)
+        text = data.decode()
+        self.assertEqual(status, 200)
+        for gone in ("SN-FAKE-0001", "0000:3b:00.0", '"sn"', "pci"):
+            self.assertNotIn(gone, text)
+        self.assertEqual(json.loads(text)["devices"][0]["mem_total_mb"], 49024.0)
 
 
 if __name__ == "__main__":
