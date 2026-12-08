@@ -15,20 +15,28 @@ export type Typed = string & { readonly [byHand]: true };
  * Its id starts with "phone:", which no command of the home computer's can. Long work is a job on the gateway:
  * `run: (rest, ctx) => ctx.job(() => ctx.gateway.startSong(...))` puts a bubble in the conversation that follows it and shows what it
  * makes; whatever comes before the job (a question to a model, say) goes inside, so that the bubble is there meanwhile.
+ * One with `daemon` is only for talking with a daemon.
  */
-export type PhoneCommand = When & { id: `phone:${string}`, name: string, confirm: boolean, run(rest: string, ctx: PhoneContext): void };
-/** `text` is all that was typed; `daemon` is who is being talked with, or "". */
-export type PhoneContext = { text: string, thread: number, daemon: string, gateway: Gateway, job(start: () => Promise<Job>): void };
+export type PhoneCommand = When & { id: `phone:${string}`, name: string, confirm: boolean, daemon?: boolean, run(rest: string, ctx: PhoneContext): void };
+/** `text` is all that was typed; `daemon` is who is being talked with, or ""; `song` begins the song that was settled on, if one was. */
+export type PhoneContext = { text: string, thread: number, daemon: string, gateway: Gateway, job(start: () => Promise<Job>): void, song?: () => void };
 export type Command = HomeCommand | PhoneCommand;
 
-export const PHONE_COMMANDS: PhoneCommand[] = [];
+/** A song to order (song/). What it is to be has been shown, and said yes to, by the time it is run. DRAFT name. */
+export const SONG_COMMAND: PhoneCommand = {
+  id: 'phone:song', name: 'Make a song', match: 'any', confirm: true, daemon: true,
+  rules: [{ test: 'starts', words: 'sing' }, { test: 'contains', words: 'make a song' }, { test: 'contains', words: 'write a song' }, { test: 'contains', words: 'sing me' }],
+  run: (_, { song }) => song?.(),
+};
+
+export const PHONE_COMMANDS: PhoneCommand[] = [SONG_COMMAND];
 
 const MOST = 4000; // letters in a message the home computer will take for a command
 const FRESH_MS = 4000;
 
-/** The commands to look through: the home computer's (null: not known), then the phone's, less those off for this phone. */
-export const usable = (home: HomeCommand[] | null, off: string[], phone: PhoneCommand[] = PHONE_COMMANDS): Command[] =>
-  [...(home ?? []), ...phone].filter((c) => !off.includes(c.id));
+/** The commands to look through: the home computer's (null: not known), then the phone's, less those off for this phone. `daemon`: one is being talked with. */
+export const usable = (home: HomeCommand[] | null, off: string[], phone: PhoneCommand[] = PHONE_COMMANDS, daemon = true): Command[] =>
+  [...(home ?? []), ...phone.filter((c) => daemon || !c.daemon)].filter((c) => !off.includes(c.id));
 
 export type Choice = 'run' | 'chat' | 'cancel';
 type How = {
@@ -70,11 +78,13 @@ export function left(draft: string, sent: Typed): string {
   return now.startsWith(sent) ? now.slice(sent.length).trimStart() : draft;
 }
 
+type Where = { thread: number, daemon: string, gateway: Gateway, runs: Runs, song?: () => void };
+
 /** Runs it, in a bubble that follows its job. `daemon` is who is being talked with, or "". */
-export function runCommand(command: Command, text: Typed, { thread, daemon, gateway, runs }: { thread: number, daemon: string, gateway: Gateway, runs: Runs }): void {
+export function runCommand(command: Command, text: Typed, { thread, daemon, gateway, runs, song }: Where): void {
   const rest = fits(command, text);
   if (rest === null) return;
   const job = (start: () => Promise<Job>) => runs.begin(thread, text, command.name, start);
-  if (onPhone(command)) command.run(rest, { text, thread, daemon, gateway, job });
+  if (onPhone(command)) command.run(rest, { text, thread, daemon, gateway, job, song });
   else job(() => gateway.startCommand(command.id, text, daemon));
 }

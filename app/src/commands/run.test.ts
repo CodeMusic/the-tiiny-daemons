@@ -4,7 +4,7 @@ import { Answers } from '../chat/answers';
 import type { HomeCommand } from '../net/gateway';
 import { Chats } from '../store/chats';
 import { memory } from '../store/memory';
-import { left, usable, runCommand, sendTyped, type Choice, type Command, type PhoneCommand, type Typed } from './run';
+import { left, PHONE_COMMANDS, usable, runCommand, sendTyped, type Choice, type Command, type PhoneCommand, type Typed } from './run';
 
 const typed = (words: string) => words as Typed; // as the box does, for what a person typed
 const home = (id: string, words: string, confirm = true): HomeCommand => ({ id, name: id, match: 'any', rules: [{ test: 'starts', words }], confirm });
@@ -132,6 +132,32 @@ describe('the commands there are', () => {
 
   it('with no home computer, are the phone\'s', () => {
     expect(usable(null, [], [built])).toEqual([built]);
+  });
+});
+
+describe('Make a song', () => {
+  const song = PHONE_COMMANDS.find((c) => c.id === 'phone:song')!;
+
+  it('asks first, and is only for talking with a daemon', () => {
+    expect(song).toMatchObject({ name: 'Make a song', confirm: true });
+    expect(usable(null, [])).toContain(song);
+    expect(usable(null, [], PHONE_COMMANDS, false)).not.toContain(song);
+    expect(usable(null, ['phone:song'])).not.toContain(song);
+  });
+
+  it('thought better of, at either asking, stays in the box', async () => {
+    choice = 'cancel';
+    expect(await sendTyped(typed('sing me a song'), how([song]))).toBe(false);
+    expect(did).toEqual(['ask Make a song: sing me a song']);
+  });
+
+  it('begins what was settled on, and nothing if nothing was', () => {
+    const begun: string[] = [];
+    const where = { thread: 1, daemon: 'Pip', gateway: {} as never, runs: {} as never };
+    runCommand(song, typed('sing'), { ...where, song: () => begun.push('song') });
+    runCommand(song, typed('sing'), where);
+    runCommand(song, typed('that song was sad'), { ...where, song: () => begun.push('song') });
+    expect(begun).toEqual(['song']);
   });
 });
 

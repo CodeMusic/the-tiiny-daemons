@@ -1,11 +1,11 @@
-// Getting the Tiiny ready to speak: its voice downloaded, then loaded, each only once a person on an owner's phone has said so. Nothing is
-// ever unloaded here.
+// Getting the Tiiny ready to speak, or to make songs (song/ready.ts): its voice downloaded, then loaded, each only once a person on an
+// owner's phone has said so. Nothing is ever unloaded here.
 import type { Gateway, Model, Npu } from '../net/gateway';
 import { within } from '../net/sse';
 import type { Keep, Settings } from '../store/settings';
 import { loadModel, unsure, whyNot } from '../tiiny/actions';
 import { listOf } from '../tiiny/list';
-import { sizeOf, stateIn } from '../tiiny/models';
+import { sizeOf, stateIn, type State } from '../tiiny/models';
 import { roomFor, startDownload, watchDownload, type Progress } from './download';
 import { voiceIn } from './state';
 
@@ -22,27 +22,36 @@ export type Asker = { download(size: number | null): Promise<boolean>, load(): P
 type Home = Pick<Gateway, 'models' | 'store' | 'download' | 'load' | 'npu'>;
 type Using = Pick<Settings, 'models' | 'kind'>;
 
-const TRIED = 'voice-tried';
 const LOAD_MS = 180_000;
 const LIST_MS = 8_000; // longer, and speaking is simply tried: that soon finds whether anybody is there
 const MORE_MS = 4_000; // for what is only good to know
 
-// DRAFT, both.
-const STOPPED = 'The voice stopped downloading before it had finished.';
-const SLOW = "Your Tiiny hasn't said that the voice is loaded yet. Try again in a while.";
+/** What is being got ready: `find` is which model that is, and `chosen` the one to try if the Tiiny can't be asked, if a person chose one. */
+export type What = { name: string, find(models: Model[], using: Using): { id: string, state: State }, chosen(using: Using): string, stopped: string, slow: string };
+
+// DRAFT words.
+const VOICE_STEPS: What = {
+  name: 'voice',
+  find: voiceIn,
+  chosen: (using) => using.models.voice,
+  stopped: 'The voice stopped downloading before it had finished.',
+  slow: "Your Tiiny hasn't said that the voice is loaded yet. Try again in a while.",
+};
 
 export class Steps {
   readonly #home: Home;
   readonly #keep: Keep;
+  readonly #what: What;
   readonly #told = new Set<() => void>();
   #now: Notice | null = null;
   #asking = false; // a person is being asked
   #listing: Promise<Model[]> | null = null;
   #working = false; // downloading, loading, or watching either
 
-  constructor(home: Home, keep: Keep) {
+  constructor(home: Home, keep: Keep, what = VOICE_STEPS) {
     this.#home = home;
     this.#keep = keep;
+    this.#what = what;
   }
 
   now = (): Notice | null => this.#now;
@@ -59,8 +68,8 @@ export class Steps {
   async press(using: Using, ask: Asker, signal?: AbortSignal): Promise<string | null> {
     const models = await within(() => this.#list(), LIST_MS, signal).catch(() => null);
     if (signal?.aborted) return null;
-    const { id, state } = voiceIn(models ?? [], using);
-    if (!models) return using.models.voice || id;
+    const { id, state } = this.#what.find(models ?? [], using);
+    if (!models) return this.#what.chosen(using) || id;
     if (state === 'loaded') {
       this.#tried();
       if (!this.#working) this.#show(null);
@@ -98,7 +107,7 @@ export class Steps {
     if (this.#working || using.kind !== 'owner') return;
     try {
       const models = await listOf(this.#home).fresh();
-      const { id } = voiceIn(models, using);
+      const { id } = this.#what.find(models, using);
       if (await this.#fits(id, models)) await this.#load(id);
       else this.#show({ is: 'room', id });
     } catch (e) {
@@ -114,7 +123,7 @@ export class Steps {
   /** The Tiiny's models have been seen. */
   look(models: Model[], using: Using): void {
     if (this.#working) return;
-    const { id, state } = voiceIn(models, using);
+    const { id, state } = this.#what.find(models, using);
     if (state === 'coming' && using.kind === 'owner') void this.#watch(id);
     else if (state === 'loaded') {
       if (this.#now?.is !== 'try') this.#ready();
@@ -130,16 +139,20 @@ export class Steps {
     if (!this.#working) this.#show(null);
   }
 
+  get #key(): string {
+    return `${this.#what.name}-tried`;
+  }
+
   #tried(): void {
     try {
-      if (!this.#keep.get(TRIED)) this.#keep.set(TRIED, 'yes');
+      if (!this.#keep.get(this.#key)) this.#keep.set(this.#key, 'yes');
     } catch {
       // then it is said again another time
     }
   }
 
   #ready(): void {
-    this.#show(this.#keep.get(TRIED) ? null : { is: 'try' });
+    this.#show(this.#keep.get(this.#key) ? null : { is: 'try' });
   }
 
   async #size(id: string, signal?: AbortSignal): Promise<number | null> {
@@ -166,17 +179,17 @@ export class Steps {
   async #come(id: string): Promise<Notice | null> {
     const how = await watchDownload(this.#home, id, (progress) => this.#show({ is: 'coming', progress }));
     if (how === 'done') return { is: 'here' };
-    return how === 'failed' ? { is: 'wrong', why: STOPPED } : null;
+    return how === 'failed' ? { is: 'wrong', why: this.#what.stopped } : null;
   }
 
   #load(id: string, start = true): Promise<void> {
     return this.#work({ is: 'loading' }, async () => {
       try {
         if (start) await loadModel(this.#home, id);
-        else if (!await this.#appears(id)) return { is: 'wrong', why: SLOW };
+        else if (!await this.#appears(id)) return { is: 'wrong', why: this.#what.slow };
       } catch (e) {
         if (!unsure(e)) throw e;
-        if (!await this.#appears(id)) return { is: 'wrong', why: SLOW }; // it may be starting all the same
+        if (!await this.#appears(id)) return { is: 'wrong', why: this.#what.slow }; // it may be starting all the same
       }
       return 'ready';
     });
@@ -219,11 +232,13 @@ export class Steps {
   }
 }
 
-const all = new WeakMap<Home, Steps>();
+const all = new WeakMap<Home, Map<What, Steps>>();
 
-/** A gateway's one lot. */
-export function stepsOf(home: Home, keep: Keep): Steps {
-  let steps = all.get(home);
-  if (!steps) all.set(home, steps = new Steps(home, keep));
+/** A gateway's one lot, for its voice or whatever else. */
+export function stepsOf(home: Home, keep: Keep, what = VOICE_STEPS): Steps {
+  let mine = all.get(home);
+  if (!mine) all.set(home, mine = new Map());
+  let steps = mine.get(what);
+  if (!steps) mine.set(what, steps = new Steps(home, keep, what));
   return steps;
 }

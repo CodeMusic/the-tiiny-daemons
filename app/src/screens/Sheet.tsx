@@ -5,14 +5,14 @@ import { themed } from '../theme/use';
 import { Action } from './Bubble';
 
 /** Something that comes up over the screen, until it is done with. */
-export function Sheet({ title, up, onClose, children }: { title: string, up: boolean, onClose: () => void, children: ReactNode }) {
+export function Sheet({ title, up, close = 'Done', onClose, children }: { title: string, up: boolean, close?: string, onClose: () => void, children: ReactNode }) {
   const styles = useStyles();
   return (
     <Modal visible={up} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
       <View style={styles.sheet}>
         <View style={styles.head}>
           <Text style={styles.title} accessibilityRole="header">{title}</Text>
-          <Action label="Done" onPress={onClose} />
+          <Action label={close} onPress={onClose} />
         </View>
         {children}
       </View>

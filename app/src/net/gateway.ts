@@ -7,7 +7,9 @@ export type Allow = 'tiiny' | 'home' | 'world';
 export type Task = 'think' | 'quick';
 
 export type Status = { tiiny: boolean, kind: PhoneKind, minds: Mind[] };
-export type Mind = { name: string, ok: boolean, leavesHome: boolean, think: boolean, speak: boolean, music: boolean };
+export type Mind = { name: string, ok: boolean, leavesHome: boolean, think: boolean, speak: boolean, music: boolean,
+  /** Sings a verse, and makes no music: a gateway too old to say has none. */
+  sings?: boolean };
 
 // The Tiiny's own rows, passed on as they are: only what every row was seen to have is promised (docs/tiiny-api.md).
 export type Model = {

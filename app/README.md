@@ -56,4 +56,6 @@ xcrun simctl launch SIMULATOR-ID com.codemusic.tiinydaemons
   `modules/sound-cut`, which is native, says when a call, Siri or headphones taken out should end it.
 - Singing (`src/song`): a daemon's own verse, its melody made on the phone in small steps so that nothing freezes, with the sung voice over it
   where `tools/render_sung.py` has had one made (`data/sung`). `modules/sound-read`, which is native, decodes that.
+- Songs to order (`src/song/full.ts`, `desk.ts`): the words are shown and said yes to first, then made at home as a job, always sung, with the
+  daemon's melody behind. A singing door's bare voice has that laid under it here (`finish.ts`); ACE-Step brings its own music.
 - `expo-asset` finds the sung voices. It is also listed to keep it at Expo's own version: left to itself, npm fetches a newer one for `expo-audio`, which won't build.

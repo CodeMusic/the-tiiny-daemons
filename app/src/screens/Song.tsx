@@ -9,15 +9,17 @@ import { playOwn, singer } from '../voice/running';
 import { sayable } from '../voice/words';
 import { Action } from './Bubble';
 
-/** Long-pressing it is left for asking for a song. */
-export function SingButton({ daemon }: { daemon: Daemon }) {
+/** `onAsk`: it is pressed for longer, to ask for a new song. */
+export function SingButton({ daemon, onAsk }: { daemon: Daemon, onAsk?: () => void }) {
   const styles = useStyles();
   const colour = useColour();
   const doing = useSyncExternalStore(singer.subscribe, () => singer.doing(daemon.id));
   return (
     <Pressable
       accessibilityRole="button" accessibilityLabel={doing ? 'Stop singing' : sayable(`Hear ${daemon.name} sing`)} accessibilityState={{ busy: doing === 'making' }}
-      hitSlop={6} onPress={() => playOwn(daemon)} style={({ pressed }) => [styles.button, pressed && styles.pressed]}
+      hitSlop={6} onPress={() => playOwn(daemon)} onLongPress={onAsk}
+      accessibilityActions={onAsk && [{ name: 'longpress', label: 'Ask for a new song' }]} onAccessibilityAction={onAsk}
+      style={({ pressed }) => [styles.button, pressed && styles.pressed]}
     >
       <View style={styles.icon}>
         {doing === 'making' && <ActivityIndicator color={colour.tint} />}

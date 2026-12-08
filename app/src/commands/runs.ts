@@ -4,7 +4,8 @@
 // told, once, to the daemon's mind at home or on this phone, which says it in its own way (daemons/retell.ts), shown beside it.
 import { GatewayError, type Gateway, type Job } from '../net/gateway';
 import { CutOff, within } from '../net/sse';
-import type { Chats, Retelling, Run } from '../store/chats';
+import { NoSong } from '../song/finish';
+import type { Chats, NewSong, Retelling, Run, Song } from '../store/chats';
 
 /** Where the files go that commands send: the app's own folder (store/media.ts), or a Map in the tests. */
 export type Files = {
@@ -22,6 +23,7 @@ type Look = { thread: number, home: Home, over: boolean, following: Set<number>,
 const KINDS = new Map<string, [Shown, string]>([
   ['image/png', ['picture', 'png']], ['image/jpeg', ['picture', 'jpg']], ['image/gif', ['picture', 'gif']], ['image/webp', ['picture', 'webp']],
   ['audio/mpeg', ['sound', 'mp3']], ['audio/mp4', ['sound', 'm4a']], ['audio/wav', ['sound', 'wav']],
+  ['audio/x-wav', ['sound', 'wav']], ['audio/wave', ['sound', 'wav']], ['audio/x-m4a', ['sound', 'm4a']], ['audio/aac', ['sound', 'aac']], ['audio/flac', ['sound', 'flac']],
   ['video/mp4', ['video', 'mp4']], ['video/quicktime', ['video', 'mov']],
 ]);
 const TRIES = 3;
@@ -40,11 +42,30 @@ const REFUSED = new Map([
   [409, "That command was changed on your home computer, so it didn't run."],
   [429, "Your home computer is busy, so this didn't run. Try again soon."],
 ]);
+// And of a song.
+const SONG_UNSURE = "Your home computer didn't answer, so this song isn't being made, or can't be found.";
+const SONG_GONE = 'Your home computer no longer has this song.';
+const SONG_FAILED = "The song couldn't be made.";
+const SONG_NOBODY = 'Nothing at home could make the song just now.';
+const SONG_BUSY = 'Your home computer is busy making other songs. Try again soon.';
+const SONG_STRANGE = "The song that came back can't be played here.";
+const SONG_SILENT = 'The song came back without any singing in it.';
+const SONG_CLEARED = 'This song was cleared away, to make room for newer ones.';
+
+const SONGS = 20; // kept
+const SONG_BYTES = 300e6;
+
+type Ways = {
+  pauseMs?: number, mostMs?: number, idleMs?: number, songs?: number, songBytes?: number,
+  /** Looks at a song that has come, as this file: what to keep instead, or null. Throws NoSong. */
+  finish?: (song: Song, file: string) => Promise<Uint8Array | null>,
+};
 
 export class Runs {
   readonly #chats: Chats;
   readonly #files: Files;
   readonly #ms: { pauseMs: number, mostMs: number, idleMs: number };
+  readonly #songs: { songs: number, songBytes: number, finish: Ways['finish'] };
   readonly #starting = new Set<number>();
   readonly #fetching = new Map<number, Promise<void>>();
   readonly #tries = new Map<number, number>();
@@ -54,20 +75,21 @@ export class Runs {
   #look: Look | null = null;
   #rounds = 0;
 
-  constructor(chats: Chats, files: Files, { pauseMs = 1_000, mostMs = 6_000, idleMs = 45_000 } = {}) {
+  constructor(chats: Chats, files: Files, { pauseMs = 1_000, mostMs = 6_000, idleMs = 45_000, songs = SONGS, songBytes = SONG_BYTES, finish }: Ways = {}) {
     this.#chats = chats;
     this.#files = files;
     this.#ms = { pauseMs, mostMs, idleMs };
+    this.#songs = { songs, songBytes, finish };
   }
 
-  /** Adds a bubble for it, and starts it: once, whatever happens. */
-  begin(thread: number, words: string, name: string, start: () => Promise<Job>): void {
-    const id = this.#chats.beginRun(thread, words, name);
+  /** Adds a bubble for it, and starts it: once, whatever happens. `song`: that is what it makes. */
+  begin(thread: number, words: string, name: string, start: () => Promise<Job>, song?: NewSong): void {
+    const id = this.#chats.beginRun(thread, words, name, song);
     this.#starting.add(id);
     this.#round();
     (async () => start())().then(
       (job) => this.#hear(id, job),
-      (e) => this.#save(id, { state: 'failed', why: whyNot(e) }),
+      (e) => this.#save(id, { state: 'failed', why: song ? whyNoSong(e) : whyNot(e) }),
     ).catch(() => {}).finally(() => { // the phone couldn't keep it: it is as if there had been no answer
       this.#starting.delete(id);
       if (this.#look?.thread === thread) this.#follow(id, this.#look);
@@ -155,7 +177,7 @@ export class Runs {
   async #step(run: Run, home: Home): Promise<boolean> {
     const id = run.message;
     if (run.state === 'starting') {
-      this.#save(id, { state: 'failed', why: UNSURE });
+      this.#save(id, { state: 'failed', why: this.#chats.song(id) ? SONG_UNSURE : UNSURE });
       return true;
     }
     try {
@@ -164,8 +186,14 @@ export class Runs {
       return true;
     } catch (e) {
       const said = e instanceof GatewayError ? e : null;
+      const song = this.#chats.song(id) !== null;
+      if (e instanceof NoSong) {
+        this.#save(id, { state: 'failed', why: e.how === 'silent' ? SONG_SILENT : SONG_STRANGE });
+        return true;
+      }
       if (said?.status === 404 && said.message === (run.state === 'going' ? 'no such job' : 'no such file')) {
-        this.#save(id, run.state === 'going' ? { state: 'failed', why: GONE } : { why: FILE_GONE });
+        if (song) this.#save(id, { state: 'failed', why: SONG_GONE });
+        else this.#save(id, run.state === 'going' ? { state: 'failed', why: GONE } : { why: FILE_GONE });
         return true;
       }
       if (run.state === 'done' && !(said && (said.status === 0 || said.status >= 500))) {
@@ -181,18 +209,26 @@ export class Runs {
   #hear(id: number, job: Job): boolean {
     const run = this.#chats.run(id);
     if (!run || run.state === 'done') return true; // deleted, or another look heard first
+    const song = this.#chats.song(id);
     if (job.state === 'failed') {
-      this.#save(id, { state: 'failed', why: job.error ? `That didn't work: ${job.error}.` : FAILED });
+      if (song) this.#save(id, { state: 'failed', why: job.error === 'no mind could make the song' ? SONG_NOBODY : SONG_FAILED });
+      else this.#save(id, { state: 'failed', why: job.error ? `That didn't work: ${job.error}.` : FAILED });
       return true;
     }
     const starting = run?.state === 'starting';
     if (starting && (typeof job.id !== 'string' || !job.id)) { // nothing to ask after it by
-      this.#save(id, { state: 'failed', why: UNSURE });
+      this.#save(id, { state: 'failed', why: song ? SONG_UNSURE : UNSURE });
       return true;
     }
     this.#see(id, { progress: job.progress ?? 0, waiting: job.state === 'queued', away: false });
     if (job.state === 'done') {
-      this.#save(id, { state: 'done', ...(starting && { job: job.id }), text: job.text ?? '', mime: (job.mime ?? '').split(';')[0].trim().toLowerCase() });
+      const mime = (job.mime ?? '').split(';')[0].trim().toLowerCase();
+      if (song && shownAs(mime) !== 'sound') {
+        this.#save(id, { state: 'failed', why: SONG_STRANGE });
+        return true;
+      }
+      if (song) this.#chats.saveSong(id, { made: job.text === 'voice' ? 'voice' : 'song' });
+      this.#save(id, { state: 'done', ...(starting && { job: job.id }), text: song ? '' : job.text ?? '', mime });
       for (const tell of [...this.#done]) tell(id);
     } else if (starting) this.#save(id, { state: 'going', job: job.id });
     return job.state === 'done';
@@ -212,9 +248,9 @@ export class Runs {
     const { body, length } = await within(() => home.jobFile(job), this.#ms.idleMs);
     const reader = body.getReader();
     const name = `${id}.${KINDS.get(mime)![1]}`;
+    let got = 0;
     try {
       const file = this.#files.make(name);
-      let got = 0;
       try {
         while (true) {
           const { done, value } = await within(() => reader.read(), this.#ms.idleMs);
@@ -226,13 +262,47 @@ export class Runs {
         file.close();
       }
       if (length !== null && got !== length) throw new CutOff('silent');
+      const song = this.#chats.song(id);
+      const instead = song && await this.#songs.finish?.(song, name);
+      if (instead) this.#files.remove(name);
       if (!this.#chats.run(id)) this.#files.remove(name); // deleted meanwhile
+      else if (instead) this.#save(id, { file: this.#write(`${id}-sung.wav`, instead), mime: 'audio/wav' });
       else this.#save(id, { file: name });
+      if (song) {
+        this.#chats.saveSong(id, { bytes: instead ? instead.length : got });
+        this.#shed();
+      }
     } catch (e) {
       reader.cancel().catch(() => {});
       this.#files.remove(name);
       throw e;
     }
+  }
+
+  #write(name: string, bytes: Uint8Array): string {
+    try {
+      const file = this.#files.make(name);
+      try {
+        file.write(bytes);
+      } finally {
+        file.close();
+      }
+      return name;
+    } catch (e) {
+      this.#files.remove(name);
+      throw e;
+    }
+  }
+
+  /** Clears away the oldest songs, past so many. */
+  #shed(): void {
+    let bytes = 0;
+    this.#chats.songFiles().forEach((song, i) => {
+      bytes += song.bytes;
+      if (i === 0 || (i < this.#songs.songs && bytes <= this.#songs.songBytes)) return;
+      this.#save(song.message, { state: 'failed', file: '', why: SONG_CLEARED });
+      this.#files.remove(song.file);
+    });
   }
 
   #pause(ms: number, look: Look): Promise<void> {
@@ -276,4 +346,10 @@ function whyNot(e: unknown): string {
   if (e.message === "the home computer can't read its commands") return "Your home computer can't read its commands now. Look at the commands page there.";
   if (e.status === 0 || e.status >= 500) return UNSURE;
   return REFUSED.get(e.status) ?? `Your gateway couldn't do that (${e.status}).`;
+}
+
+function whyNoSong(e: unknown): string {
+  if (!(e instanceof GatewayError)) return SONG_FAILED;
+  if (e.status === 429) return SONG_BUSY;
+  return e.status === 0 || e.status >= 500 ? SONG_UNSURE : SONG_FAILED;
 }

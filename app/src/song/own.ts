@@ -74,6 +74,33 @@ export function* backing(voice: Uint8Array, melody: Uint8Array): Generator<void,
   return yield* wavOf(mix, Math.min(1, CEILING / peak));
 }
 
+/** It over and over, and then silence until it is this many seconds long. */
+export function looped(wav: Uint8Array, times: number, seconds = 0): Uint8Array {
+  const one = wav.subarray(44);
+  const length = Math.max(one.length * times, seconds * RATE * 2);
+  const out = new Uint8Array(44 + length);
+  out.set(pcmWav([], RATE));
+  for (let i = 0; i < times; i++) out.set(one, 44 + i * one.length);
+  const told = new DataView(out.buffer);
+  told.setUint32(4, out.length - 8, true);
+  told.setUint32(40, length, true);
+  return out;
+}
+
+/** For how many seconds there is anything to hear in it. A WAV like melodyWav's; throws if given another kind. */
+export function* sounding(wav: Uint8Array): Generator<void, number> {
+  const pcm = pcmOf(wav);
+  let count = 0;
+  for (let i = 0; i < pcm.length; i += RATE / 10) { // by tenths, since every wave passes through silence
+    const to = Math.min(i + RATE / 10, pcm.length);
+    let peak = 0;
+    for (let n = i; n < to; n++) peak = Math.max(peak, Math.abs(pcm[n]));
+    if (peak > SOUNDING) count += to - i;
+    yield;
+  }
+  return count / RATE;
+}
+
 /** Does it in the gaps between whatever else the app has to do, `ms` at a time or as near as its steps let it. */
 export async function bitByBit<T>(work: Generator<void, T>, signal: AbortSignal, ms = 8): Promise<T> {
   while (true) {

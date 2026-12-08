@@ -10,6 +10,13 @@ export type Message = { id: number, thread: number, role: Role, text: string, th
 /** A command's part of its 'ran' message. `job` is its id at the gateway; `file` is what it sent, kept here; `why` is what went wrong. */
 export type Run = { message: number, name: string, job: string, state: 'starting' | 'going' | 'done' | 'failed', mime: string, file: string, why: string };
 
+/**
+ * A song's part of its 'ran' message. `daemon` is its number, and `times` how often its melody is gone through if only a voice comes.
+ * `made`, once it is, is which came: that voice, or a song that is whole. `bytes` is what it takes up.
+ */
+export type Song = { message: number, daemon: number, title: string, style: string, lyrics: string, times: number, made: '' | 'voice' | 'song', bytes: number };
+export type NewSong = Omit<Song, 'message' | 'made' | 'bytes'>;
+
 /** What a daemon said of what a command did: `message` is the 'ran' one. Only ever shown: it is in no conversation that a model is sent. */
 export type Retelling = { message: number, text: string, by: string };
 
@@ -30,7 +37,10 @@ const TABLES = `
   CREATE TABLE IF NOT EXISTS runs (
     message INTEGER PRIMARY KEY, name TEXT NOT NULL, job TEXT NOT NULL, state TEXT NOT NULL, mime TEXT NOT NULL, file TEXT NOT NULL, why TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS retellings (message INTEGER PRIMARY KEY, text TEXT NOT NULL, "by" TEXT NOT NULL);
-  PRAGMA user_version = 2;
+  CREATE TABLE IF NOT EXISTS songs (
+    message INTEGER PRIMARY KEY, daemon INTEGER NOT NULL, title TEXT NOT NULL, style TEXT NOT NULL, lyrics TEXT NOT NULL, times INTEGER NOT NULL,
+    made TEXT NOT NULL, bytes INTEGER NOT NULL);
+  PRAGMA user_version = 3;
 `;
 
 export class Chats {
@@ -67,6 +77,7 @@ export class Chats {
   deleteThread(id: number): void {
     this.#together(() => {
       this.#sql.run('DELETE FROM retellings WHERE message IN (SELECT id FROM messages WHERE thread = ?)', id);
+      this.#sql.run('DELETE FROM songs WHERE message IN (SELECT id FROM messages WHERE thread = ?)', id);
       this.#sql.run('DELETE FROM runs WHERE message IN (SELECT id FROM messages WHERE thread = ?)', id);
       this.#sql.run('DELETE FROM messages WHERE thread = ?', id);
       this.#sql.run('DELETE FROM threads WHERE id = ?', id);
@@ -97,12 +108,13 @@ export class Chats {
     });
   }
 
-  /** What was typed, and a place for what comes of the command it ran, both or neither. The place's id. */
-  beginRun(thread: number, words: string, name: string): number {
+  /** What was typed, and a place for what comes of the command it ran, both or neither; and the song, if it is one. The place's id. */
+  beginRun(thread: number, words: string, name: string, song?: NewSong): number {
     return this.#together(() => {
       this.addMessage(thread, { role: 'asked', text: words, by: '', state: 'whole' });
       const id = this.addMessage(thread, { role: 'ran', text: '', by: '', state: 'whole' });
       this.#sql.run("INSERT INTO runs (message, name, job, state, mime, file, why) VALUES (?, ?, '', 'starting', '', '', '')", id, name);
+      if (song) this.#sql.run("INSERT INTO songs (message, daemon, title, style, lyrics, times, made, bytes) VALUES (?, ?, ?, ?, ?, ?, '', 0)", id, song.daemon, song.title, song.style, song.lyrics, song.times);
       return id;
     });
   }
@@ -113,6 +125,24 @@ export class Chats {
 
   runs(thread: number): Run[] {
     return this.#sql.all<Run>('SELECT r.* FROM runs r JOIN messages m ON m.id = r.message WHERE m.thread = ? ORDER BY m.id', thread);
+  }
+
+  song(message: number): Song | null {
+    return this.#sql.all<Song>('SELECT * FROM songs WHERE message = ?', message)[0] ?? null;
+  }
+
+  songs(thread: number): Song[] {
+    return this.#sql.all<Song>('SELECT s.* FROM songs s JOIN messages m ON m.id = s.message WHERE m.thread = ? ORDER BY m.id', thread);
+  }
+
+  /** Nothing, if it has been deleted. */
+  saveSong(message: number, part: Partial<Pick<Song, 'made' | 'bytes'>>): void {
+    this.#update('songs', 'message', message, part);
+  }
+
+  /** The files of every song there is one of, the newest first. */
+  songFiles(): { message: number, file: string, bytes: number }[] {
+    return this.#sql.all("SELECT s.message, r.file, s.bytes FROM songs s JOIN runs r ON r.message = s.message WHERE r.file <> '' ORDER BY s.message DESC");
   }
 
   /** A command's run, with the conversation it is in, the words that ran it, and the words that came back. */
@@ -148,8 +178,8 @@ export class Chats {
   }
 
   // The names are our own, from the types above: never anybody's words.
-  #update(table: string, key: string, id: number, part: Record<string, string | undefined>): void {
-    const set = Object.entries(part).filter((e): e is [string, string] => e[1] !== undefined);
+  #update(table: string, key: string, id: number, part: Record<string, string | number | undefined>): void {
+    const set = Object.entries(part).filter((e): e is [string, string | number] => e[1] !== undefined);
     if (set.length) this.#sql.run(`UPDATE ${table} SET ${set.map(([n]) => `"${n}" = ?`).join(', ')} WHERE ${key} = ?`, ...set.map(([, v]) => v), id);
   }
 

@@ -1,24 +1,29 @@
 // A command's bubble: how it is getting on, then what came back, shown as it is. Words from a command are only ever words: plain text,
 // with nothing in them to press. All words DRAFT.
 import { useEvent } from 'expo';
-import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { memo, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { shownAs } from '../commands/runs';
 import { runs } from '../commands/running';
-import type { Retelling, Run } from '../store/chats';
+import type { Retelling, Run, Song } from '../store/chats';
 import { mediaUri } from '../store/media';
 import { themed } from '../theme/use';
 import { takeTurn } from '../voice/turn';
-import { Action, Answer, Copy } from './Bubble';
+import { Answer, Copy } from './Bubble';
+import { SongBubble } from './FullSong';
 import { Bar } from './parts';
+import { BROKEN, quiet, Sound } from './Sound';
 
-const BROKEN = "This couldn't be shown.";
+type Props = { text: string, run: Run, retold?: Retelling, song?: Song };
 
-/** `retold` is what a daemon said of it: after what came back, never instead. */
-export const Ran = memo(function Ran({ text, run, retold }: { text: string, run: Run, retold?: Retelling }) {
+/** `retold` is what a daemon said of it: after what came back, never instead. With `song`, that is what it is. */
+export const Ran = memo(function Ran({ song, ...props }: Props) {
+  return song ? <SongBubble song={song} run={props.run} /> : <Result {...props} />;
+});
+
+function Result({ text, run, retold }: Omit<Props, 'song'>) {
   const styles = useStyles();
   const seen = useSyncExternalStore(runs.subscribe, () => runs.seen(run.message));
   const { name, state, mime, file, why } = run;
@@ -51,7 +56,7 @@ export const Ran = memo(function Ran({ text, run, retold }: { text: string, run:
       {retold && !(coming && !seen?.unfetched) && <Answer id={run.message} home text={retold.text} thinking="" by={retold.by} />}
     </>
   );
-});
+}
 
 function Picture({ uri, name }: { uri: string, name: string }) {
   const styles = useStyles();
@@ -66,38 +71,6 @@ function Picture({ uri, name }: { uri: string, name: string }) {
     />
   );
 }
-
-function Sound({ uri }: { uri: string }) {
-  const styles = useStyles();
-  const player = useAudioPlayer(uri);
-  const { playing, currentTime, duration, error } = useAudioPlayerStatus(player);
-  const press = async () => {
-    if (playing) return player.pause();
-    takeTurn(() => quiet(player));
-    await setAudioModeAsync({ playsInSilentMode: true }).catch(() => {}); // it was asked for
-    if (duration && currentTime >= duration - 0.1) await player.seekTo(0).catch(() => {});
-    player.play();
-  };
-  if (error) return <Text style={styles.note}>{BROKEN}</Text>;
-  return (
-    <View style={styles.sound}>
-      <Action label={playing ? '❚❚' : '▶︎'} name={playing ? 'Pause' : 'Play'} onPress={press} />
-      <View style={styles.fill}><Bar label="How far through" fraction={duration ? currentTime / duration : 0} /></View>
-      <Text style={styles.time}>{clock(playing || currentTime ? currentTime : duration)}</Text>
-    </View>
-  );
-}
-
-/** Pauses it, unless it has gone already. */
-function quiet(player: { pause(): void }): void {
-  try {
-    player.pause();
-  } catch {
-    // a player ends with its bubble
-  }
-}
-
-const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 
 function Video({ uri }: { uri: string }) {
   const styles = useStyles();
@@ -123,10 +96,7 @@ const useStyles = themed((colour) => StyleSheet.create({
   words: { fontSize: 17, lineHeight: 24, color: colour.text },
   note: { flexShrink: 1, fontSize: 15, lineHeight: 20, color: colour.soft },
   line: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  fill: { flex: 1 },
   picture: { width: '100%', borderRadius: 10 },
-  sound: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 44 },
-  time: { fontSize: 15, color: colour.soft, fontVariant: ['tabular-nums'] },
   video: { width: '100%', aspectRatio: 16 / 9, borderRadius: 10, overflow: 'hidden', backgroundColor: 'black' },
   begin: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
   mark: { width: 64, height: 64, borderRadius: 32, overflow: 'hidden', backgroundColor: 'rgba(0, 0, 0, 0.6)', color: 'white', fontSize: 28, lineHeight: 64, textAlign: 'center' },

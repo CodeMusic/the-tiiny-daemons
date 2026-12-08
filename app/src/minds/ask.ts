@@ -38,9 +38,12 @@ export const askGateway = (gateway: Gateway, allow: Allow, { beginMs = BEGIN_MS,
 
 const ONCE_MS = 180_000;
 
-/** One answer, all at once, for something other than a conversation; null if none came, whatever went wrong, or it took too long or too many letters (with any thinking). */
-export async function askOnce(ask: AskMind, question: Question, { ms = ONCE_MS, most = Infinity } = {}): Promise<{ text: string, by: string } | null> {
+/** One answer, all at once, for something other than a conversation; null if none came, whatever went wrong, it was stopped, or it took too long or too many letters (with any thinking). */
+export async function askOnce(ask: AskMind, question: Question, { ms = ONCE_MS, most = Infinity, signal }: { ms?: number, most?: number, signal?: AbortSignal } = {}): Promise<{ text: string, by: string } | null> {
   const stop = new AbortController();
+  const end = () => stop.abort();
+  if (signal?.aborted) return null;
+  signal?.addEventListener('abort', end);
   try {
     let got = 0;
     const heard = (d: Heard) => {
@@ -52,6 +55,7 @@ export async function askOnce(ask: AskMind, question: Question, { ms = ONCE_MS, 
   } catch {
     return null;
   } finally {
+    signal?.removeEventListener('abort', end);
     stop.abort();
   }
 }

@@ -12,8 +12,9 @@ import { listOf } from '../tiiny/list';
 import { comingWords, sizeWords } from '../tiiny/models';
 import { themed } from '../theme/use';
 import { askVoice } from '../voice/ask';
+import { MUSIC_STEPS } from '../song/ready';
 import { hush, speaker } from '../voice/running';
-import { stepsOf, type Asker } from '../voice/steps';
+import { stepsOf, type Asker, type Steps } from '../voice/steps';
 import { Action } from './Bubble';
 import { Bar, confirm } from './parts';
 import { RoomSheet } from './RoomSheet';
@@ -51,38 +52,47 @@ export function useVoice(gateway: Gateway, settings: Settings, models: Model[] |
   return useCallback((answer) => latest.current(answer), []);
 }
 
-type Props = { gateway: Gateway, settings: Settings, daemon: Daemon | null, up: boolean };
+type Props = { gateway: Gateway, settings: Settings, up: boolean };
+/** What it is of, as it is named, and as it begins a sentence; and that it can be tried. */
+type Of = { steps: Steps, it: string, It: string, tryIt: string };
 
 /** How the voice is coming along, and that it can be tried: over the place to type, where there are answers to speak. */
-export function VoiceNotice({ gateway, settings, daemon, up }: Props) {
+export function VoiceNotice({ daemon, ...props }: Props & { daemon: Daemon | null }) {
+  const tryIt = daemon ? 'Your daemons can speak. Try it: tap the speech button.' : 'Your Tiiny can read aloud. Try it: tap Speak under an answer.';
+  return <StepsNotice {...props} steps={stepsOf(props.gateway, keep)} it={daemon ? 'its voice' : 'the voice'} It={daemon ? 'Its voice' : 'The voice'} tryIt={tryIt} />;
+}
+
+/** And how what makes songs is. */
+export function MusicNotice({ name, ...props }: Props & { name: string }) {
+  return <StepsNotice {...props} steps={stepsOf(props.gateway, keep, MUSIC_STEPS)} it="the song maker" It="The song maker" tryIt={`${name} can sing new songs now. Ask again.`} />;
+}
+
+function StepsNotice({ gateway, settings, up, steps, it, It, tryIt }: Props & Of) {
   const styles = useStyles();
-  const steps = stepsOf(gateway, keep);
   const notice = useSyncExternalStore(steps.subscribe, steps.now);
   const trying = notice?.is === 'try' && up;
   useEffect(() => { if (trying) steps.shown(); }, [trying, steps]);
-  const its = daemon ? 'its' : 'the';
 
   let inside = null;
   if (notice?.is === 'coming') {
     const fraction = notice.progress?.fraction;
     inside = (
       <View style={styles.fill}>
-        <Text style={styles.words}>{`${daemon ? 'Its' : 'The'} voice: ${comingWords(notice.progress ?? undefined)}`}</Text>
-        {typeof fraction === 'number' && <Bar label={`Downloading ${its} voice`} fraction={fraction} />}
+        <Text style={styles.words}>{`${It}: ${comingWords(notice.progress ?? undefined)}`}</Text>
+        {typeof fraction === 'number' && <Bar label={`Downloading ${it}`} fraction={fraction} />}
       </View>
     );
   } else if (notice?.is === 'loading') {
-    inside = <><Text style={[styles.words, styles.fill]}>{`Loading ${its} voice…`}</Text><ActivityIndicator /></>;
+    inside = <><Text style={[styles.words, styles.fill]}>{`Loading ${it}…`}</Text><ActivityIndicator /></>;
   } else if (notice?.is === 'here' && settings.kind === 'owner') {
     inside = (
       <>
-        <Text style={[styles.words, styles.fill]}>{`${daemon ? 'Its' : 'The'} voice is on your Tiiny. Load it now?`}</Text>
+        <Text style={[styles.words, styles.fill]}>{`${It} is on your Tiiny. Load it now?`}</Text>
         <Action label="Not now" onPress={() => steps.dismiss()} />
-        <Action label="Load" name={`Load ${its} voice`} onPress={() => { void steps.load(settings); }} />
+        <Action label="Load" name={`Load ${it}`} onPress={() => { void steps.load(settings); }} />
       </>
     );
   } else if (notice?.is === 'try' || notice?.is === 'wrong') {
-    const tryIt = daemon ? 'Your daemons can speak. Try it: tap the speech button.' : 'Your Tiiny can read aloud. Try it: tap Speak under an answer.';
     inside = (
       <>
         <Text style={[styles.words, styles.fill]}>{notice.is === 'wrong' ? notice.why : tryIt}</Text>
@@ -93,12 +103,12 @@ export function VoiceNotice({ gateway, settings, daemon, up }: Props) {
   return (
     <>
       {inside && <View style={styles.strip}>{inside}</View>}
-      <VoiceRoom gateway={gateway} id={notice?.is === 'room' && up ? notice.id : null} onLoad={(id) => steps.loadAnyway(id)} onClose={() => steps.dismiss()} />
+      <Room gateway={gateway} id={notice?.is === 'room' && up ? notice.id : null} onLoad={(id) => steps.loadAnyway(id)} onClose={() => steps.dismiss()} />
     </>
   );
 }
 
-function VoiceRoom({ gateway, id, onLoad, onClose }: { gateway: Gateway, id: string | null, onLoad: (id: string) => void, onClose: () => void }) {
+function Room({ gateway, id, onLoad, onClose }: { gateway: Gateway, id: string | null, onLoad: (id: string) => void, onClose: () => void }) {
   const list = listOf(gateway);
   const up = id !== null;
   const look = useCallback((tell: () => void) => (up ? list.look(tell) : () => {}), [list, up]);

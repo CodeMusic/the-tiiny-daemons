@@ -9,7 +9,7 @@ copies run unchanged. They carry no note of their own, because a note would coun
 
 - `src/psyche/personaof.ts`, `src/psyche/voices.ts`, `src/psyche/gender.ts`, `src/psyche/sing.ts`
 - `src/machine/say.ts` (`sayable()`, the way DAEMONS is said DAY-mons)
-- `src/damagotchi/ownsong.ts`, `src/shared/songmix.ts`, `src/game/save/growth.ts`
+- `src/damagotchi/ownsong.ts`, `src/damagotchi/singabout.ts` (new words set to a part), `src/shared/songmix.ts`, `src/game/save/growth.ts`
 - `data/week.json`
 
 **Stand-ins**, cut by the tool from named lines of files whose other imports reach the companion's server (each says so in its first line):

@@ -33,6 +33,18 @@ const songs = new Directory(Paths.cache, 'songs');
 export const media = filesIn(sent);
 export const mediaUri = (name: string): string => new File(sent, name).uri;
 
+const shared = new Directory(Paths.cache, 'shared');
+
+/** A copy of one of those, under a name fit for a person, to hand to another app. */
+export function namedCopy(name: string, as: string): string {
+  if (shared.exists) shared.delete();
+  shared.create({ intermediates: true, idempotent: true });
+  const words = as.replace(/[^\p{L}\p{N} '’,!-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 60).trim() || 'Song';
+  const copy = new File(shared, `${words}.${name.split('.').at(-1)}`);
+  new File(sent, name).copySync(copy);
+  return copy.uri;
+}
+
 /** What was spoken. */
 export const clipFiles = filesIn(spoken);
 export const clipUri = (name: string): string => new File(spoken, name).uri;

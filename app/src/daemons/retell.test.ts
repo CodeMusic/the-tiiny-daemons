@@ -58,6 +58,13 @@ beforeEach(() => {
 });
 
 describe("a daemon says a command's result in its own way", () => {
+  it('but not a song, which is its own already', async () => {
+    const thread = chats.newThread({ mode: 'daemons', daemon: '343', title: '', model: '' });
+    runs.begin(thread, 'sing', 'Make a song', async () => ({ ...JOB, text: 'song', mime: 'audio/wav' }), { daemon: 343, title: '', style: '', lyrics: 'la', times: 1 });
+    await settle();
+    expect(chatted).toEqual([]);
+  });
+
   it('after the plain one, once, as itself, told what was asked and what came back', async () => {
     const { thread, id } = await begin();
     expect(chats.retold(thread)).toEqual([{ message: id, text: 'Light. I felt it come.', by: 'Den PC' }]);

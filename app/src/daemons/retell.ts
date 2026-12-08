@@ -32,7 +32,7 @@ export async function retellRun(message: number, { chats, minds, gateway, settin
   try {
     const ran = chats.ran(message);
     const daemon = settings.daemons && ran?.thread.mode === 'daemons' ? daemonOf(Number(ran.thread.daemon)) : null;
-    if (!ran || !daemon || ran.run.state !== 'done') return;
+    if (!ran || !daemon || ran.run.state !== 'done' || chats.song(message)) return; // a song speaks for itself
     const ask = askMinds(gateway, { ...settings.away, world: false }, phone);
     const mind = minds.load(daemon, settings.mind);
     const who = (short: boolean) => `${systemFor(daemon, mind, settings, { short })}\n\n${HOW}`;

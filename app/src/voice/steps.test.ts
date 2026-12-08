@@ -3,7 +3,8 @@ import type { Model, Npu, StoreModel } from '../net/gateway';
 import { defaultSettings, type Settings } from '../store/settings';
 import { FakeTiiny, refusal } from '../tiiny/fakeTiiny';
 import { voiceState, VOICE_MODEL } from './state';
-import { Steps } from './steps';
+import { MUSIC_MODEL, MUSIC_STEPS } from '../song/ready';
+import { Steps, stepsOf } from './steps';
 
 const VOICE = { type: 'Text-to-Speech', npu_usage: 7 };
 const row = (status: string, id = VOICE_MODEL): Model => ({ id, status, ...VOICE });
@@ -223,5 +224,46 @@ describe('3 and 4: ready', () => {
     home.set(VOICE_MODEL, 'running', 100, VOICE);
     steps.look(home.rows, using());
     expect(steps.now()).toEqual({ is: 'try' });
+  });
+});
+
+describe('the same, for the model that makes songs', () => {
+  const size = (npu_usage: number) => ({ type: 'Music Generation', npu_usage });
+  const song = () => new Steps(home, keep, MUSIC_STEPS);
+
+  it('downloads it only when asked to', async () => {
+    home.store = async () => [{ model_id: MUSIC_MODEL, tags: [{ size: 11.2e9 }] }];
+    yes = false;
+    expect(await song().press(using(), ask)).toBe(null);
+    expect([shown, home.did]).toEqual([[`download ${11.2e9}`], []]);
+    yes = true;
+    await song().press(using(), ask);
+    await wait(1);
+    expect(home.did).toEqual([`download ${MUSIC_MODEL}`]);
+  });
+  it('loads it only when asked to, and unloads nothing', async () => {
+    home.set(MUSIC_MODEL, 'downloaded', 100, size(40));
+    expect(await song().press(using(), ask)).toBe(null);
+    await wait(1);
+    expect([shown, home.did]).toEqual([['load'], [`load ${MUSIC_MODEL}`]]);
+  });
+  it('that may not fit is the person\'s to make room for', async () => {
+    home.set(MUSIC_MODEL, 'downloaded', 100, size(60));
+    const steps = song();
+    await steps.press(using(), ask);
+    expect([steps.now(), home.did]).toEqual([{ is: 'room', id: MUSIC_MODEL }, []]);
+  });
+  it('is only the owner\'s to', async () => {
+    expect(await song().press(using('', 'chat'), ask)).toBe(null);
+    expect([shown, home.did]).toEqual([['owner'], []]);
+  });
+  it('loaded, is ready, whatever voice there is', async () => {
+    home.set(MUSIC_MODEL, 'running', 100, size(40));
+    expect(await song().press(using('x/Voice'), ask)).toBe(MUSIC_MODEL);
+    expect(kept.get('voice-tried')).toBeUndefined();
+  });
+  it('is apart from the voice', () => {
+    expect(stepsOf(home, keep, MUSIC_STEPS)).not.toBe(stepsOf(home, keep));
+    expect(stepsOf(home, keep, MUSIC_STEPS)).toBe(stepsOf(home, keep, MUSIC_STEPS));
   });
 });
