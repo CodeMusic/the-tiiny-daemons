@@ -57,7 +57,7 @@ def plan(platform: str, folder: str, python: str, home: str, workdir: str, uid: 
     if platform.startswith("linux"):
         path = os.path.join(folder, UNIT)
         text = ("[Unit]\nDescription=The Tiiny Daemons gateway (unofficial)\nAfter=network-online.target\n\n"
-                "[Service]\nWorkingDirectory=%s\nExecStart=%s\nRestart=on-failure\n\n"
+                "[Service]\nWorkingDirectory=%s\nExecStart=%s\nRestart=on-failure\nRestartSec=10\n\n"
                 "[Install]\nWantedBy=default.target\n") % (_unit_word(workdir), " ".join(_unit_word(a) for a in run))
         return Service(path, text.encode("utf-8"), ["systemctl", "--user", "enable", "--now", path],
                        ["systemctl --user disable --now %s" % UNIT, "delete the file %s" % path])

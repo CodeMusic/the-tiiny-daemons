@@ -728,6 +728,7 @@ class LoginTests(Base):
             unit = f.read()
         self.assertIn("/usr/bin/pythonX -m tiinygate serve", unit)
         self.assertIn("WantedBy=default.target", unit)
+        self.assertIn("\nRestart=on-failure\nRestartSec=10\n", unit)  # or a few quick failures and it gives up for good
         self.assertIn("systemctl --user enable --now", ctx.text)
         # Task Scheduler
         ctx, code = self.run_login("win32")

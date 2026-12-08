@@ -9,7 +9,8 @@ nothing from you**: there is no account, no server of ours, no analytics, no adv
   your commands sent back, and your settings, including what you wrote in Profile and your profile picture.
 - **The key** the gateway gave this phone. It is in the iPhone's keychain, for this iPhone only, and isn't in backups.
 
-If you back up your iPhone, to iCloud or a computer, everything but the key can be in that backup.
+If you back up your iPhone, to iCloud or a computer, all of that can be in the backup but the key and the sounds, pictures and videos: what
+was spoken and sung, and the files that commands sent back.
 
 Deleting a conversation deletes it from the phone, with what was spoken and sung in it. Deleting the app deletes it all, except
 that iOS may leave the key in the keychain; `revoke` on your home computer makes that key useless.
@@ -29,19 +30,17 @@ Only to **your gateway**, at the address you typed, and from there:
 **Your profile picture is never sent anywhere.**
 
 **Minds that leave home** are AI services on the internet that you added to your gateway yourself. They are never asked
-unless you turn them on in the app, which says first what they will be sent. What they do with it is up to them.
+unless you turn them on in the app, which says first what they will be sent; and never for a phone paired as *chat only*. What they do with it is up to them.
 
 **The iPhone's own AI and voice** work on the phone. Nothing is sent.
 
 **What a command asked and brought back** isn't told to the AI in regular mode. In DAEMONS mode your daemon is told, once, so
 that it can tell you; never by a mind that leaves home.
 
-**The tunnel.** With an `https` address, all of this passes through the tunnel you chose, wherever you are. It is encrypted on the way; Cloudflare, as it
-works, could read what passes through its computers, and Tailscale says its Funnel can't. See their own policies.
-
-**An `http` address at home isn't encrypted.** If you typed one, anyone who can listen on that network can read what passes between the
-phone and the gateway, its key included. Use `https`, unless you trust everyone on it. From the gateway to your Tiiny, too, it is `http`
-if the address you gave in setup is.
+**On the way.** Between the phone and your home computer all of this is encrypted, and goes by Tailscale or the tunnel you chose, wherever you
+are. Tailscale says that it can't read what passes, by Serve or by Funnel; Cloudflare, as it works, could read what passes through its
+computers. See their own policies. From the gateway to your Tiiny, inside your home, it isn't encrypted if the address you gave in setup is
+`http`.
 
 ## What the gateway keeps, on your computer
 

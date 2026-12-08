@@ -53,7 +53,7 @@ xcrun simctl launch SIMULATOR-ID com.codemusic.tiinydaemons
 - `modules/phone-mind` is the iPhone's own AI (Apple's on-device model), which answers when home can't: iOS 26 or later with Apple
   Intelligence. A simulator has it if the Mac does, a few minutes after its first start; until then home's own error is shown.
 - This phone's key to the gateway is in the keychain only (`src/store/key.ts`). Everything else is in SQLite on the phone.
-- Plain http works for home addresses only: `src/net/address.ts` says which, and app.json tells iOS the same.
+- Plain http works for `localhost` only, for the simulator: the gateway answers nothing but its own computer. Everything else is https.
 - Commands (`src/commands`): only what a person types, and presses Send on, may start one. `run.ts` says how that is kept so, and how to
   add a command built into the app.
 - Speaking (`src/voice`): the Tiiny's voice model, a few sentences at a time, what it made being kept to hear again. Every word given to any

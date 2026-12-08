@@ -3,8 +3,8 @@
 
 export type CleanAddress = { url: string } | { error: string };
 
-const NOT_AN_ADDRESS = "That doesn't look like an address. It looks like https://name.example.com, or http://192.168.1.5:4710 at home.";
-const ONLY_AT_HOME = 'That address needs https://, so what you say stays private on the way. Plain http:// is only for an address at home.';
+const NOT_AN_ADDRESS = "That doesn't look like an address. It looks like https://name.example.com."; // DRAFT
+const NEEDS_HTTPS = 'That address needs https://, so what you say stays private on the way.'; // DRAFT
 
 const SHAPE = /^(?:([a-z][a-z0-9+.-]*):\/\/)?([a-z0-9.-]+)(?::(\d{1,5}))?(\/[a-z0-9._~\/-]*)?$/i;
 const LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
@@ -23,10 +23,10 @@ export function cleanAddress(raw: string): CleanAddress {
   if (parts.some((p) => /^\.+$/.test(p))) return { error: NOT_AN_ADDRESS };
   if (/^(v1|health)$/i.test(parts.at(-1) ?? '')) parts.pop();
 
-  const home = isHome(host);
-  if (scheme === 'http' && !home) return { error: ONLY_AT_HOME };
+  const here = isHere(host);
+  if (scheme === 'http' && !here) return { error: NEEDS_HTTPS };
   const path = parts.map((p) => '/' + p).join('');
-  return { url: `${scheme ?? (home ? 'http' : 'https')}://${host}${port ? ':' + port : ''}${path}` };
+  return { url: `${scheme ?? (here ? 'http' : 'https')}://${host}${port ? ':' + port : ''}${path}` };
 }
 
 function ipv4(host: string): number[] | null {
@@ -42,11 +42,5 @@ function isHost(host: string): boolean {
   return labels.length > 1 && labels.every((l) => LABEL.test(l)) && /^[a-z]/.test(labels[labels.length - 1]);
 }
 
-/** This machine, the home network, a .local name, or a private tailnet's 100.64.0.0/10. */
-function isHome(host: string): boolean {
-  if (host === 'localhost' || host.endsWith('.local')) return true;
-  const ip = ipv4(host);
-  if (!ip) return false;
-  const [a, b] = ip;
-  return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
-}
+/** This very machine, as a simulator sees the Mac it is on. The gateway answers nothing else without https. */
+const isHere = (host: string): boolean => host === 'localhost' || ipv4(host)?.[0] === 127;

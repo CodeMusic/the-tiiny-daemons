@@ -19,37 +19,29 @@ describe('cleanAddress', () => {
     gives('https://a.example/home/v1?x=1#y', 'https://a.example/home');
   });
 
-  it('keeps plain http for a home address, and takes it when no scheme was typed', () => {
-    gives('http://192.168.1.5:4710', 'http://192.168.1.5:4710');
-    gives('192.168.1.5:4710', 'http://192.168.1.5:4710');
-    gives('http://10.0.0.2', 'http://10.0.0.2');
-    gives('http://172.16.0.1', 'http://172.16.0.1');
-    gives('http://172.31.255.1', 'http://172.31.255.1');
-    gives('http://100.64.0.1', 'http://100.64.0.1');
-    gives('http://100.127.255.1', 'http://100.127.255.1');
+  it('takes plain http only for this very machine, where the simulator finds a gateway', () => {
     gives('localhost:4710/', 'http://localhost:4710');
+    gives('http://localhost:4710', 'http://localhost:4710');
     gives('http://127.0.0.1:4710/v1', 'http://127.0.0.1:4710');
-    gives('My-Mac.local:4710', 'http://my-mac.local:4710');
-    gives('https://192.168.1.5', 'https://192.168.1.5');
+    gives('127.0.0.1:4710', 'http://127.0.0.1:4710');
   });
 
-  it('uses https for a public address with no scheme', () => {
+  it('uses https for any other with no scheme, at home too', () => {
     gives('8.8.8.8', 'https://8.8.8.8');
-    gives('172.32.0.1', 'https://172.32.0.1');
-    gives('100.128.0.1', 'https://100.128.0.1');
+    gives('192.168.1.5', 'https://192.168.1.5');
+    gives('100.64.0.1', 'https://100.64.0.1');
+    gives('My-Mac.local:4710', 'https://my-mac.local:4710');
   });
 
   it('refuses plain http anywhere else, and says what to do', () => {
     refuses('http://a.example');
-    refuses('http://172.15.0.1');
-    refuses('http://172.32.0.1');
-    refuses('http://100.63.255.255');
-    refuses('http://100.128.0.1');
+    for (const at of ['192.168.1.5:4710', '10.0.0.2', '172.16.0.1', '100.64.0.1', 'my-mac.local:4710', '128.0.0.1', '127.0.0.1.evil.example']) refuses(`http://${at}`);
     refuses('http://192.168.1.5.evil.example');
     refuses('http://local');
     refuses('http://evillocal');
     const got = cleanAddress('http://a.example');
     expect('error' in got && got.error).toMatch(/https/);
+    for (const raw of ['http://192.168.1.5:4710', 'hello']) expect(JSON.stringify(cleanAddress(raw))).not.toMatch(/at home|192/);
   });
 
   it('refuses what is not an address', () => {
