@@ -63,6 +63,12 @@ describe('feeling', () => {
     expect(feeling(feel({ sad: 9 }, base), 0, cfg).words).toBe('a little sad');
     expect(feeling(feel({ sad: 5 }, base), 0, cfg).words).toBe('itself, at ease');
   });
+  it('under 2 is silent before rounding, not after', () => {
+    expect(feeling(feel({ sad: 1.6 }), 0, cfg)).toEqual({ off: [], words: 'itself, at ease' });
+    expect(feeling(feel({ sad: 1.99, glad: -1.99 }), 0, cfg).words).toBe('itself, at ease');
+    expect(feeling(feel({ sad: 2 }), 0, cfg).words).toBe('a little sad');
+    expect(moodWords(feel({ sad: 1.6 }), 0, cfg)).toContain('itself, at ease');
+  });
   it('one axis off base names that axis, with its degree', () => {
     expect(feeling(feel({ sad: 2 }), 0, cfg)).toEqual({ off: ['sad'], words: 'a little sad' });
     expect(feeling(feel({ sad: 4 }), 0, cfg).words).toBe('a little sad');
@@ -136,6 +142,12 @@ describe('moodWords', () => {
     expect(s).toContain('the footsteps behind it on the stairs');
     expect(s).toMatch(/stuck on|cannot stop/);
     expect(s).toContain('afraid');
+  });
+  it('says nothing of a thought whose mood is back near base, and never a raw axis name', () => {
+    const m: Mind = { ...feel({ companionship: 1 }), thought: { axis: 'companionship', why: 'left alone', rounds: 3, since: 0 } };
+    const s = moodWords(m, H, cfg);
+    expect(s).not.toContain('left alone');
+    expect(s).not.toMatch(/companionship|belonging|engagement|excitement/);
   });
   it('drops the thought once it has run its course', () => {
     const m = push(feel({ afraid: 5 }, ZERO), { afraid: 3 }, 'the footsteps behind it on the stairs', false, 0, cfg);

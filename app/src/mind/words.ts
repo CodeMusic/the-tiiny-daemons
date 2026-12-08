@@ -57,7 +57,7 @@ function offBase(mind: Mind, now: number, cfg: MindConfig): Off[] {
   return AXES.map((axis) => {
     const dev = mood[axis] - n.base.m[axis];
     return { axis, dev, r: Math.round(Math.abs(dev)) };
-  }).filter((x) => x.r >= 2);
+  }).filter((x) => Math.abs(x.dev) >= 2);
 }
 
 const label = (x: Off): string => `${degree(x.r)} ${MOOD_WORDS[x.axis][x.dev > 0 ? 1 : 0]}`;
@@ -95,10 +95,10 @@ export function moodWords(mind: Mind, now: number, cfg: MindConfig): string {
   ];
   const th = n.thought;
   if (th && isTime(now) && now < holdEnd(th, sane(cfg).T)) {
-    const x = off.find((o) => o.axis === th.axis);
+    const x = off.find((o) => o.axis === th.axis); // a thought whose mood has gone back to base is not spoken
     const why = oneLine(th.why);
-    const feel = x ? MOOD_WORDS[th.axis][x.dev > 0 ? 1 : 0] : th.axis;
-    if (why) parts.push(`It is stuck on a thought about why it feels so ${feel}: "${why}". It keeps turning it over and will only let it go if it is talked through.`);
+    const feel = x ? MOOD_WORDS[th.axis][x.dev > 0 ? 1 : 0] : '';
+    if (why && x) parts.push(`It is stuck on a thought about why it feels so ${feel}: "${why}". It keeps turning it over and will only let it go if it is talked through.`);
   }
   return parts.join(' ');
 }

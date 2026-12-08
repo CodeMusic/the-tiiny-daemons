@@ -268,6 +268,68 @@ describe('a clock that goes back or is wrong', () => {
   });
 });
 
+describe('a clock that goes back after the mood has faded', () => {
+  it('does not bring back what had faded: the clock back to before at, or to after it', () => {
+    const T = 100 * H;
+    const faded = settle(at('glad', 9, T), T + 4 * H, cfg);
+    expect(moodAt(faded, T + 4 * H, cfg).glad).toBeCloseTo(0);
+    const before = settle(faded, T - H, cfg);
+    expect(moodAt(before, T - H, cfg).glad).toBeCloseTo(0);
+    expect(moodAt(before, T + 2 * H, cfg).glad).toBeCloseTo(0);
+    const after = settle(faded, T + H, cfg);
+    expect(moodAt(after, T + H, cfg).glad).toBeCloseTo(0);
+    expect(moodAt(after, T + 3 * H, cfg).glad).toBeCloseTo(0);
+  });
+  it('a half-faded mood keeps its place: it does not rewind, and fades on from there', () => {
+    const half = settle(at('glad', 8, 0), 2 * H, cfg); // 4 now
+    const back = settle(half, H, cfg);
+    expect(moodAt(back, H, cfg).glad).toBeCloseTo(4);
+    expect(moodAt(back, 2 * H, cfg).glad).toBeCloseTo(3);
+    expect(moodAt(back, 5 * H, cfg).glad).toBeCloseTo(0);
+  });
+  it('a live thought keeps what is left of its hold', () => {
+    const held = push(at('afraid', 5, 0, withN(10)), { afraid: 3 }, 'the corridor', false, 0, cfg); // holds to hour 12
+    const seen = settle(held, 6 * H, cfg);
+    const back = settle(seen, 2 * H, cfg); // six hours of hold were left
+    expect(back.thought).not.toBeNull();
+    expect(moodAt(back, 2 * H + 5.9 * H, cfg).afraid).toBeCloseTo(held.m.afraid.v);
+    expect(moodAt(back, 2 * H + 6 * H + 4 * H, cfg).afraid).toBeCloseTo(0);
+  });
+  it('stretches and drift stamps that are now in the future are cut back', () => {
+    const m: Mind = { ...at('afraid', 9), thought: { axis: 'afraid', why: 'x', rounds: 10, since: 0 } };
+    const seen = settle(m, 30 * H, { ...cfg, returnHours: 100 });
+    const back = settle(seen, 3 * H, { ...cfg, returnHours: 100 });
+    for (const e of back.extreme) expect(e.to).toBeLessThanOrEqual(3 * H);
+    for (const t of Object.values(back.drifted)) expect(t).toBeLessThanOrEqual(3 * H);
+  });
+});
+
+describe('a thought does not outlive its mood', () => {
+  const lonely = () => push(at('companionship', -6, 0, withN(10)), { companionship: -3 }, 'left alone', false, 0, cfg);
+  it('comforting its axis to within 2 of base ends it, and the mood fades on from there', () => {
+    expect(lonely().thought?.axis).toBe('companionship');
+    const m = push(lonely(), { companionship: 3 }, '', false, H, { ...cfg, strength: 3 }); // -10 -> -1
+    expect(m.thought).toBeNull();
+    expect(moodAt(m, H, cfg).companionship).toBeCloseTo(-1);
+    expect(moodAt(m, 3 * H, cfg).companionship).toBeCloseTo(-0.5);
+  });
+  it('so does crossing base', () => {
+    const m = push(lonely(), { companionship: 3 }, '', false, H, { ...cfg, strength: 5 }); // -10 -> +5
+    expect(m.thought).toBeNull();
+    expect(moodAt(m, H, cfg).companionship).toBeCloseTo(5);
+    expect(moodAt(m, 5 * H, cfg).companionship).toBeCloseTo(0);
+  });
+  it('a lesser comfort keeps it, and the hold runs on', () => {
+    const m = push(lonely(), { companionship: 3 }, '', false, H, cfg); // -10 -> -7
+    expect(m.thought?.axis).toBe('companionship');
+    expect(moodAt(m, 11 * H, cfg).companionship).toBeCloseTo(-7);
+  });
+  it('a hand-set base that puts the mood near it ends it too', () => {
+    const m = setBase(lonely(), { m: { companionship: -9 } }, H, cfg);
+    expect(m.thought).toBeNull();
+  });
+});
+
 describe('setBase and setValues', () => {
   it('setBase changes the nature and keeps what it feels now, which then fades to the new base', () => {
     const m = setBase(at('glad', 6), { m: { glad: 2 }, p: { O: 5, N: 99 } }, 2 * H, cfg);

@@ -57,7 +57,7 @@ describe('drift: extremes held 6 hours in 3 days move a trait one point', () => 
 
   it('is worked out from what the curves really were, with the app closed all that time', () => {
     const s = settle(held('afraid', 9), 30 * H, LONG); // never looked in between
-    expect(s.p.N).toBe(1); // once, not five times
+    expect(s.p.N).toBe(2); // at hour 6 and at hour 30 (a day later), not five times
   });
 
   it('counts a fade only for the part of it at 8 or beyond', () => {
@@ -89,9 +89,9 @@ describe('drift: extremes held 6 hours in 3 days move a trait one point', () => 
     m = settle(m, 13 * H, LONG); // six more hours of it, but too soon
     expect(m.p.N).toBe(1);
     expect(m.p.E).toBe(-1);
-    m = settle(m, 30.9 * H, LONG);
+    m = settle(m, 29.9 * H, LONG);
     expect(m.p.N).toBe(1);
-    m = settle(m, 31 * H, LONG); // a day since the first
+    m = settle(m, 31 * H, LONG); // a day since the first, which was at hour 6
     expect(m.p.N).toBe(2);
     expect(m.p.E).toBe(-2);
   });
@@ -156,6 +156,36 @@ describe('drift: extremes held 6 hours in 3 days move a trait one point', () => 
     const s = settle(m, 7 * H, LONG);
     expect(s.drifted.N).toBeLessThanOrEqual(7 * H);
     expect(settle(s, 7 * H + D, LONG).p.N).toBe(1);
+  });
+});
+
+describe('drift in a long absence', () => {
+  /** afraid at 10 held 12 hours (three rounds), then fading: 12.8 hours at 8 or beyond, with the default config. */
+  const afraid = (): Mind => ({ ...newMind(ZERO, 0), m: { ...newMind(ZERO, 0).m, afraid: { v: 10, at: 0 } }, thought: { axis: 'afraid', why: 'x', rounds: 3, since: 0 } });
+  const same = (m: Mind) => ({ p: m.p, drifted: m.drifted, extreme: m.extreme });
+
+  for (const days of [3, 4, 10, 40]) {
+    it(`one settle after ${days} days still gives what the curve earned, stamped when it was earned`, () => {
+      const s = settle(afraid(), days * D, DEFAULT_MIND);
+      // 6 hours at hour 6; the 6.8 left at hour 30, a day later
+      expect(moved(s)).toEqual({ N: 2, E: -2 });
+      expect(s.drifted).toEqual({ N: 30 * H, E: 30 * H });
+    });
+  }
+  it('is the same whether it settled once or often in between', () => {
+    const once = settle(afraid(), 96 * H, DEFAULT_MIND);
+    let often = afraid();
+    for (const t of [5, 13, 29, 31, 50, 70.5, 96]) often = settle(often, t * H, DEFAULT_MIND);
+    expect(same(often)).toEqual(same(once));
+    const early = settle(afraid(), 20 * H, DEFAULT_MIND);
+    expect(early.drifted).toEqual({ N: 6 * H, E: 6 * H }); // not the hour it was looked at
+  });
+  it('stays at most one a day and within 4 of base after any absence', () => {
+    const long = { ...DEFAULT_MIND, returnHours: 100, maxRounds: 10 };
+    const s = settle(held('afraid', 9), 40 * D, long);
+    expect(s.p.N).toBe(4);
+    expect(s.p.E).toBe(-4);
+    expect(settle(held('afraid', 9), 2.2 * D, long).p.N).toBe(2); // fires at 6h, 30h; the third would be at 54h
   });
 });
 

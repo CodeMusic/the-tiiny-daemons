@@ -1,6 +1,6 @@
 // settle: what a mind did while nobody was looking. Extremes since `seen`, drift from them, a thought that ended.
 import {
-  AXES, DAY, DRIFT_WINDOW, MAX_EXTREMES, TRAITS, clamp, extremeSpans, holdEnd, isTime, normalize, sane, track, valueAt,
+  AXES, DAY, DRIFT_WINDOW, MAX_EXTREMES, TRAITS, clamp, extremeSpans, holdEnd, isTime, normalize, sane, track, valueAt, type Sane,
 } from './curve';
 import type { Axis, Mind, MindConfig, Trait } from './types';
 
@@ -38,7 +38,7 @@ export function settle(mind: Mind, now: number, cfg: MindConfig): Mind {
   const next: Mind = { ...m0, p: { ...m0.p }, m: { ...m0.m }, extreme: m0.extreme.map((e) => ({ ...e })), drifted: { ...m0.drifted } };
 
   // 1. time at an extreme since it was last looked at, from the real curves
-  const cutoff = now - DRIFT_WINDOW;
+  const back = now < m0.seen; // the clock went back: what was seen is still what happened
   if (c.drift) {
     for (const axis of AXES) {
       const lo = Math.max(m0.seen, m0.m[axis].at);
@@ -53,47 +53,27 @@ export function settle(mind: Mind, now: number, cfg: MindConfig): Mind {
       }
     }
   }
-  // what a wrong clock left in the future is cut back; what is older than the window goes; the newest hundred stay
+  // what a wrong clock left in the future is cut back
   next.extreme = next.extreme
-    .map((e) => ({ ...e, from: Math.max(Math.min(e.from, now), cutoff), to: Math.min(e.to, now) }))
+    .map((e) => ({ ...e, from: Math.min(e.from, now), to: Math.min(e.to, now) }))
+    .filter((e) => e.to > e.from);
+
+  // 2. drift, along the timeline: each row fires at the moment it reached driftHours within the three days before that
+  //    moment, whenever it was looked at; then what is older than the window goes and the newest hundred stay
+  if (c.drift) driftAlong(next, m0, c, now);
+  next.extreme = next.extreme
+    .map((e) => ({ ...e, from: Math.max(e.from, now - DRIFT_WINDOW) }))
     .filter((e) => e.to > e.from)
     .slice(-MAX_EXTREMES);
-
-  // 2. drift from what has been held
-  if (c.drift) {
-    for (const row of DRIFT) {
-      const mine = next.extreme.filter((e) => e.axis === row.axis && e.sign === row.sign).sort((a, b) => a.from - b.from);
-      if (mine.reduce((sum, e) => sum + (e.to - e.from), 0) < c.driftMs) continue;
-      let did = false;
-      for (const t of TRAITS) {
-        const step = row.moves[t];
-        if (!step) continue;
-        const last = next.drifted[t];
-        if (last !== undefined && now - last < DAY) continue; // once a day
-        const base = m0.base.p[t];
-        const to = clamp(next.p[t] + step);
-        const near = Math.abs(to - base) <= c.most || Math.abs(to - base) < Math.abs(next.p[t] - base); // never past base +- most
-        if (to === next.p[t] || !near) continue;
-        next.p[t] = to;
-        next.drifted[t] = now;
-        did = true;
-      }
-      if (!did) continue; // it waits, and counts, until a trait can move
-      let owed = c.driftMs;
-      for (const e of mine) {
-        const take = Math.min(owed, e.to - e.from);
-        e.from += take;
-        owed -= take;
-      }
-      next.extreme = next.extreme.filter((e) => e.to > e.from);
-    }
-  }
 
   // 3. a thought that has run its course (or that rumination turned off) is let go, the mood fading on from where it stood
   const th = m0.thought;
   if (th) {
     const end = holdEnd(th, c.T);
-    if (th.since > now) next.thought = { ...th, since: now };
+    if (back) {
+      // the hold keeps what was left of it: its anchor moves back with the clock
+      next.thought = c.ruminate ? { ...th, since: th.since > m0.seen ? now : th.since + (now - m0.seen) } : null;
+    } else if (th.since > now) next.thought = { ...th, since: now };
     else if (!c.ruminate || now >= end) {
       const e = m0.m[th.axis];
       next.m[th.axis] = { v: e.v, at: Math.max(e.at, Math.min(end, now)) };
@@ -101,10 +81,10 @@ export function settle(mind: Mind, now: number, cfg: MindConfig): Mind {
     } else next.thought = { ...th };
   }
 
-  // 4. nothing is stamped later than now
+  // 4. nothing is stamped later than now; after a clock that went back, each mood stands where it had faded to
   for (const axis of AXES) {
-    const e = next.m[axis];
-    if (e.at > now) next.m[axis] = { v: valueAt(m0, axis, now, c.T), at: now };
+    if (back) next.m[axis] = { v: valueAt(m0, axis, m0.seen, c.T), at: now };
+    else if (next.m[axis].at > now) next.m[axis] = { v: valueAt(m0, axis, now, c.T), at: now };
   }
   for (const t of TRAITS) {
     const d = next.drifted[t];
@@ -112,4 +92,66 @@ export function settle(mind: Mind, now: number, cfg: MindConfig): Mind {
   }
   next.seen = now;
   return next;
+}
+
+type Span = Mind['extreme'][number];
+
+/** The sum, over the spans, of what lies in the window of three days ending at t and not after it. */
+const heldAt = (spans: Span[], t: number): number =>
+  spans.reduce((sum, e) => sum + Math.max(0, Math.min(e.to, t) - Math.max(e.from, t - DRIFT_WINDOW)), 0);
+
+/** The first moment in [lo, now] at which `spans` have `target` within the window ending then, or null. */
+function reached(spans: Span[], lo: number, now: number, target: number): number | null {
+  if (lo > now) return null;
+  const at = new Set<number>([lo, now]);
+  for (const e of spans) for (const x of [e.from, e.to, e.from + DRIFT_WINDOW, e.to + DRIFT_WINDOW]) if (x > lo && x < now) at.add(x);
+  const xs = [...at].sort((a, b) => a - b);
+  if (heldAt(spans, xs[0]) >= target) return xs[0];
+  for (let i = 0; i + 1 < xs.length; i++) {
+    const s1 = heldAt(spans, xs[i + 1]);
+    if (s1 < target) continue;
+    const s0 = heldAt(spans, xs[i]);
+    return Math.round(xs[i] + ((target - s0) / (s1 - s0)) * (xs[i + 1] - xs[i]));
+  }
+  return null;
+}
+
+/** Applies every drift the extremes earned up to `now`, in the order it was earned (a trait once a day, within base +- most). */
+function driftAlong(next: Mind, m0: Mind, c: Sane, now: number): void {
+  for (let guard = 0; guard < 400; guard++) {
+    let best: { t: number, row: (typeof DRIFT)[number], spans: Span[] } | null = null;
+    for (const row of DRIFT) {
+      const spans = next.extreme.filter((e) => e.axis === row.axis && e.sign === row.sign);
+      if (spans.reduce((sum, e) => sum + (e.to - e.from), 0) < c.driftMs) continue;
+      const movable = TRAITS.filter((t) => row.moves[t] !== undefined && canMove(next, m0, t, row.moves[t]!, c));
+      if (movable.length === 0) continue;
+      const unlock = Math.min(...movable.map((t) => (next.drifted[t] === undefined ? -Infinity : next.drifted[t]! + DAY)));
+      const t = reached(spans, Math.max(unlock, Math.min(...spans.map((e) => e.from))), now, c.driftMs);
+      if (t !== null && (!best || t < best.t)) best = { t, row, spans };
+    }
+    if (!best) return;
+    const { t, row, spans } = best;
+    for (const trait of TRAITS) {
+      const step = row.moves[trait];
+      const last = next.drifted[trait];
+      if (!step || (last !== undefined && t - last < DAY) || !canMove(next, m0, trait, step, c)) continue;
+      next.p[trait] = clamp(next.p[trait] + step);
+      next.drifted[trait] = t;
+    }
+    let owed = c.driftMs; // what it took is used up, the oldest first
+    for (const e of spans.sort((a, b) => a.from - b.from)) {
+      e.from = Math.max(e.from, t - DRIFT_WINDOW);
+      const take = Math.min(owed, Math.max(0, Math.min(e.to, t) - e.from));
+      e.from += take;
+      owed -= take;
+    }
+    next.extreme = next.extreme.filter((e) => e.to > e.from);
+  }
+}
+
+/** Would a step move this trait, and keep it within `most` of its base (or nearer to it than it was)? */
+function canMove(next: Mind, m0: Mind, t: Trait, step: number, c: Sane): boolean {
+  const to = clamp(next.p[t] + step);
+  const away = Math.abs(to - m0.base.p[t]);
+  return to !== next.p[t] && (away <= c.most || away < Math.abs(next.p[t] - m0.base.p[t]));
 }

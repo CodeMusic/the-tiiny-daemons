@@ -65,6 +65,13 @@ export function push(mind: Mind, shifts: Partial<Record<Axis, number>>, why: str
       if (Math.abs(dev) >= 6 && Math.sign(dev) === Math.sign(x.d) && (!cause || Math.abs(dev) > Math.abs(cause.dev))) cause = { axis: x.axis, dev };
     }
   }
+  // comforting what a thought is about to within 2 of base, or past it, ends the thought: the mood fades on from the push
+  const held = next.thought && made.find((x) => x.axis === next.thought!.axis);
+  if (held && next.thought) {
+    const was = valueAt(next, next.thought.axis, now, c.T) - next.base.m[next.thought.axis];
+    const is = held.v - next.base.m[next.thought.axis];
+    if (Math.abs(is) < 2 || Math.sign(is) !== Math.sign(was)) next.thought = null;
+  }
   if (resolved || cause) release(next, now, c.T); // the old thought ends, its axis fading on from here
   for (const x of made) next.m[x.axis] = { v: x.v, at: now };
   if (cause) next.thought = { axis: cause.axis, why: line, rounds, since: now };
@@ -84,6 +91,8 @@ export function setBase(mind: Mind, change: Change, now: number, cfg: MindConfig
   for (const a of AXES) if (!(next.thought?.axis === a)) next.m[a] = { v: held[a], at: now };
   for (const t of TRAITS) if (typeof change?.p?.[t] === 'number' && !Number.isNaN(change.p[t])) next.base.p[t] = clamp(change.p[t]);
   for (const a of AXES) if (typeof change?.m?.[a] === 'number' && !Number.isNaN(change.m[a])) next.base.m[a] = clamp(change.m[a]);
+  const th = next.thought;
+  if (th && Math.abs(valueAt(next, th.axis, now, sane(cfg).T) - next.base.m[th.axis]) < 2) release(next, now, sane(cfg).T);
   return next;
 }
 
