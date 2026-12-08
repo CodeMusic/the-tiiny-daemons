@@ -346,4 +346,12 @@ describe('what it made', () => {
     open().tidy();
     expect([...disk.keys()]).toEqual([`${id}.png`]);
   });
+
+  it('that is gone, as on an iPhone put back from a backup, is fetched again, or said to be gone', async () => {
+    const id = begin();
+    await settle();
+    chats.saveRun(id, { state: 'done', mime: 'image/png', file: `${id}.png` });
+    open().tidy();
+    expect(chats.run(id)).toMatchObject({ state: 'done', file: '', why: '' });
+  });
 });

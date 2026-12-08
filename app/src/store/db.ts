@@ -6,6 +6,7 @@ import { Clips } from '../voice/clips';
 import { Voices } from '../voice/recipe';
 import { Chats, type Sql } from './chats';
 import { clipFiles } from './media';
+import { opened } from './open';
 import type { Keep } from './settings';
 
 /** Small things by name, in SQLite on the phone. Never the key. */
@@ -14,22 +15,27 @@ export const keep: Keep = {
   set: (name, value) => Storage.setItemSync(name, value),
 };
 
-const db = openDatabaseSync('chats.db');
+const got = opened(() => {
+  keep.get('settings'); // in a database of its own
+  const db = openDatabaseSync('chats.db');
+  const sql: Sql = {
+    exec: (query) => db.execSync(query),
+    run: (query, ...values) => db.runSync(query, values).lastInsertRowId,
+    all: <T>(query: string, ...values: (string | number)[]) => db.getAllSync<T>(query, values),
+  };
+  return {
+    chats: new Chats(sql), // first: it looks whether the database is one this build knows
+    minds: new Minds(sql),
+    voices: new Voices(sql),
+    clips: new Clips(sql, clipFiles),
+  };
+});
 
-const sql: Sql = {
-  exec: (query) => db.execSync(query),
-  run: (query, ...values) => db.runSync(query, values).lastInsertRowId,
-  all: <T>(query: string, ...values: (string | number)[]) => db.getAllSync<T>(query, values),
-};
+/** Why nothing could be opened, if so: then there are none of those below, and index.ts shows no more of the app than that. */
+export const trouble = 'trouble' in got ? got.trouble : null;
 
-/** Every conversation, in both modes. */
-export const chats = new Chats(sql);
-
-/** Every daemon's mind that has been moved. */
-export const minds = new Minds(sql);
-
-/** Every daemon's voice that isn't the companion's. */
-export const voices = new Voices(sql);
-
-/** What was spoken, to be heard again. */
-export const clips = new Clips(sql, clipFiles);
+/**
+ * Every conversation, in both modes; every daemon's mind that has been moved; every daemon's voice that isn't the companion's; and what was
+ * spoken, to be heard again.
+ */
+export const { chats, minds, voices, clips } = 'store' in got ? got.store : ({} as never);

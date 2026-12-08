@@ -6,6 +6,13 @@ public class SoundReadModule: Module {
   public func definition() -> ModuleDefinition {
     Name("SoundRead")
 
+    Function("noBackup") { (folder: URL) in
+      var folder = folder
+      var how = URLResourceValues()
+      how.isExcludedFromBackup = true
+      try folder.setResourceValues(how)
+    }
+
     AsyncFunction("wav") { (uri: URL, rate: Double) -> Data in
       let file = try AVAudioFile(forReading: uri)
       guard file.length > 0, Double(file.length) / file.processingFormat.sampleRate <= 600,

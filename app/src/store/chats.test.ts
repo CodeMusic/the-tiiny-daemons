@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { Chats, type Sql } from './chats';
+import { Chats, NewerDatabase, VERSION, type Sql } from './chats';
 import { memory } from './memory';
 
 let sql: Sql;
@@ -92,5 +92,45 @@ describe('a database an earlier build made', () => {
     chats.saveRun(chats.beginRun(a, 'movie night', 'Movie'), { state: 'done', text: 'Dim.' });
     expect(chats.messages(a).map((m) => [m.role, m.text])).toEqual([['user', 'a'], ['assistant', ''], ['asked', 'movie night'], ['ran', 'Dim.']]);
     expect(chats.runs(a)).toMatchObject([{ name: 'Movie', state: 'done', job: '' }]);
+  });
+});
+
+describe('the version of the database', () => {
+  const version = () => sql.all<{ user_version: number }>('PRAGMA user_version')[0].user_version;
+
+  it('is this one, in a new install and in one opened again', () => {
+    expect(version()).toBe(VERSION);
+    new Chats(sql);
+    expect(version()).toBe(VERSION);
+  });
+
+  it('a newer build\'s is left exactly as it is', () => {
+    begun('a');
+    sql.exec(`DROP TABLE runs; ALTER TABLE songs DROP COLUMN request; PRAGMA user_version = ${VERSION + 1}`);
+    const all = () => JSON.stringify([version(), sql.all('SELECT name, sql FROM sqlite_master'), sql.all('SELECT * FROM messages')]);
+    const before = all();
+    expect(() => new Chats(sql)).toThrow(NewerDatabase);
+    expect(all()).toBe(before);
+  });
+
+  it('every older one is brought up to this one, whole or not at all', () => {
+    for (let v = 0; v < VERSION; v++) {
+      sql = memory();
+      new Chats(sql);
+      sql.exec(`DROP TABLE songs; PRAGMA user_version = ${v}`);
+      new Chats(sql);
+      expect(version()).toBe(VERSION);
+      expect(sql.all('SELECT request FROM songs')).toEqual([]);
+    }
+    sql = memory();
+    const failing: Sql = { ...sql, exec: (q) => { if (q.includes('user_version =')) throw new Error('full'); sql.exec(q); } };
+    expect(() => new Chats(failing)).toThrow('full');
+    expect([version(), sql.all('SELECT name FROM sqlite_master')]).toEqual([0, []]);
+  });
+
+  it('with the last column of songs missing, gains it', () => {
+    sql.exec('ALTER TABLE songs DROP COLUMN request');
+    new Chats(sql);
+    expect(sql.all('SELECT request FROM songs')).toEqual([]);
   });
 });

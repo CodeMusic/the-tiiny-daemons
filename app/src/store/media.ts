@@ -2,6 +2,7 @@
 // app's documents are changes when it is updated.
 import { Directory, File, FileMode, Paths } from 'expo-file-system';
 
+import soundRead from '../../modules/sound-read';
 import type { Files } from '../commands/runs';
 
 function filesIn(folder: Directory): Files {
@@ -28,6 +29,16 @@ function filesIn(folder: Directory): Files {
 const sent = new Directory(Paths.document, 'commands');
 const spoken = new Directory(Paths.document, 'spoken');
 const songs = new Directory(Paths.cache, 'songs');
+
+// What can be made or fetched again isn't to fill a backup. (iOS leaves the cache out by itself.)
+for (const folder of [sent, spoken]) {
+  try {
+    folder.create({ intermediates: true, idempotent: true });
+    soundRead?.noBackup(folder.uri);
+  } catch {
+    // it is in the backup
+  }
+}
 
 /** Pictures, sounds and videos that commands sent. */
 export const media = filesIn(sent);

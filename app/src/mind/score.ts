@@ -53,7 +53,7 @@ function read(text: string): Score | null {
   if (!isObject(found)) return null;
   const shifts: Score['shifts'] = {};
   for (const axis of AXES) {
-    const n = isObject(found.shifts) && Object.hasOwn(found.shifts, axis) ? found.shifts[axis] : 0;
+    const n = isObject(found.shifts) && Object.prototype.hasOwnProperty.call(found.shifts, axis) ? found.shifts[axis] : 0;
     if (isNumber(n) && n !== 0) shifts[axis] = clamp(n, 0, -MOST, MOST);
   }
   const resolved = found.resolved === true;

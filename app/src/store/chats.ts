@@ -40,8 +40,18 @@ const TABLES = `
   CREATE TABLE IF NOT EXISTS songs (
     message INTEGER PRIMARY KEY, daemon INTEGER NOT NULL, title TEXT NOT NULL, style TEXT NOT NULL, lyrics TEXT NOT NULL, times INTEGER NOT NULL,
     made TEXT NOT NULL, bytes INTEGER NOT NULL, request TEXT NOT NULL DEFAULT '');
-  PRAGMA user_version = 4;
 `;
+
+/** The database's version. Put up by one for a change that is more than a table it lacks, with a step below that makes it. */
+export const VERSION = 4;
+
+/** STEPS[n] makes a database of version n of one of n - 1, the other classes' tables too. A new install needs none of them. */
+const STEPS: Record<number, (sql: Sql) => void> = {};
+
+/** A newer build's, whose ways this one can't know. */
+export class NewerDatabase extends Error {
+  override name = 'NewerDatabase';
+}
 
 export class Chats {
   readonly #sql: Sql;
@@ -50,8 +60,14 @@ export class Chats {
   constructor(sql: Sql, now: () => number = Date.now) {
     this.#sql = sql;
     this.#now = now;
-    sql.exec(TABLES);
-    if (!sql.all("SELECT 1 FROM pragma_table_info('songs') WHERE name = 'request'").length) sql.exec("ALTER TABLE songs ADD COLUMN request TEXT NOT NULL DEFAULT ''");
+    const was = sql.all<{ user_version: number }>('PRAGMA user_version')[0].user_version;
+    if (was > VERSION) throw new NewerDatabase(); // before anything is written
+    this.#together(() => {
+      if (was) for (let v = was + 1; v <= VERSION; v++) STEPS[v]?.(sql);
+      sql.exec(TABLES);
+      if (!sql.all("SELECT 1 FROM pragma_table_info('songs') WHERE name = 'request'").length) sql.exec("ALTER TABLE songs ADD COLUMN request TEXT NOT NULL DEFAULT ''");
+      if (was < VERSION) sql.exec(`PRAGMA user_version = ${VERSION}`);
+    });
   }
 
   newThread({ mode, daemon = '', title, model }: { mode: Mode, daemon?: string, title: string, model: string }): number {
@@ -166,8 +182,8 @@ export class Chats {
   }
 
   /** Every file that a command sent, in any conversation. */
-  runFiles(): string[] {
-    return this.#sql.all<{ file: string }>("SELECT file FROM runs WHERE file <> ''").map((r) => r.file);
+  runFiles(): { message: number, file: string }[] {
+    return this.#sql.all("SELECT message, file FROM runs WHERE file <> ''");
   }
 
   /** Nothing, if it has been deleted. */

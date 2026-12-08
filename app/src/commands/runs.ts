@@ -128,10 +128,14 @@ export class Runs {
     this.#round();
   }
 
-  /** Clears away files that came to nothing: the app was closed as one arrived, or as a conversation was deleted. */
+  /**
+   * Clears away files that came to nothing: the app was closed as one arrived, or as a conversation was deleted. And those that are gone, as on
+   * an iPhone put back from a backup, are to be fetched again.
+   */
   tidy(): void {
-    const kept = new Set(this.#chats.runFiles());
-    for (const name of this.#files.names()) if (!kept.has(name)) this.#files.remove(name);
+    const there = new Set(this.#files.names());
+    for (const { message, file } of this.#chats.runFiles()) if (!there.delete(file)) this.#chats.saveRun(message, { file: '' });
+    for (const name of there) this.#files.remove(name);
   }
 
   /** Tells of each that is done, once it is kept and shown. */
