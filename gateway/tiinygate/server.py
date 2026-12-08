@@ -37,7 +37,9 @@ def open_chat(server, request: dict, allow: str = "home", task: str = "think", g
     targets = minds.chain(server.config, task, allow)
     target, stream = minds.run(targets, request, server.first_byte_s, gone=gone, budget_s=server.choose_budget_s,
                                commit_s=server.commit_s, final_s=server.wait_on_s, read_s=server.wait_on_s)
-    if stream.status == 200:
+    if isinstance(stream, minds.PendingStream):  # 200 is only a promise here: reached once it has really answered
+        stream.on_answered = lambda: server.health.reached(target.name)
+    elif stream.status == 200:
         server.health.reached(target.name)
     return stream
 

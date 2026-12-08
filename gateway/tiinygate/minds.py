@@ -206,6 +206,7 @@ class PendingStream(Stream):
     def __init__(self, attempt, mind: str, tried=()):
         super().__init__(200, "text/event-stream; charset=utf-8", None, mind, tried=tried)
         self._attempt, self._resolved, self._closed = attempt, False, threading.Event()
+        self.on_answered: Optional[Callable[[], None]] = None  # called once, when it turns out to have answered
 
     def read(self, n: int = 65536) -> bytes:
         while not self._resolved:
@@ -218,6 +219,8 @@ class PendingStream(Stream):
             self._resolved = True
             if item[0] in ("open", "words"):
                 self._up, self._head = item[1], item[2]
+                if self.on_answered is not None:
+                    self.on_answered()
                 if self._closed.is_set():
                     self._up.close()
             else:

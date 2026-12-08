@@ -484,6 +484,32 @@ class FixRound1(harness.Home):
         self.assertEqual(self.alpha.requests, [])
 
 
+class FixRound2(harness.Home):
+    def test_a_pending_mind_that_never_answers_is_not_marked_reached(self):
+        self.tiiny.refuse = (503, {"error": "busy"})
+        self.alpha.head_quiet_s = 6  # accepts, never replies in time
+        self.gate.commit_s, self.gate.wait_on_s = 0.3, 0.8
+        status, h, body = self.chat()
+        self.assertEqual((status, h["x-mind"]), (200, "Alpha"))
+        self.assertIn(b'"error"', body)
+        self.assertFalse(self.gate.health.recent("Alpha"))
+
+    def test_a_pending_mind_that_answers_late_is_marked_reached(self):
+        self.tiiny.refuse = (503, {"error": "busy"})
+        self.alpha.head_quiet_s = 0.8
+        self.gate.commit_s = 0.3
+        status, h, body = self.chat()
+        self.assertIn(b"Hel", body)
+        self.assertTrue(self.gate.health.recent("Alpha"))
+
+    def test_a_pending_mind_that_refuses_late_is_not_marked_reached(self):
+        self.tiiny.refuse = (503, {"error": "busy"})
+        self.alpha.head_quiet_s, self.alpha.refuse = 0.8, (503, {"error": "busy"})
+        self.gate.commit_s = 0.3
+        self.assertIn(b'"error"', self.chat()[2])
+        self.assertFalse(self.gate.health.recent("Alpha"))
+
+
 class Status(harness.Home):
     def test_ok_means_it_answered_a_quick_check(self):
         self.beta.stop()
