@@ -1,0 +1,474 @@
+"""The gateway's command line: setup, serve, pair, phones, revoke, minds, start-at-login, demo.
+Every failure a person can meet is one plain sentence (Fail); a key is typed unseen and never printed or taken as an argument."""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import errno
+import getpass
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from typing import List, Optional
+from urllib.parse import urlsplit
+
+from . import config, login, minds, standin, upstream
+from .config import Config, Mind
+from .jobs import Jobs
+from .phones import CODE_LIFETIME, Phones
+from .server import make
+
+CMD = "python3 -m tiinygate"
+HOME_ENV = "TIINY_DAEMONS_HOME"
+LOCAL_CLOUD = "http://127.0.0.1:4000"
+LOCAL_CLOUD_NAME = "DAEMONS home"
+LOCAL_CLOUD_MODEL = "seer-home"  # never seer-talk: that one can lead out of the house
+ADDRESS_IN_USE = (errno.EADDRINUSE, 98, 48, 10048)
+
+
+class Fail(Exception):
+    """A problem to tell a person in one sentence; the text must never hold a key."""
+
+
+class Context:
+    """Everything the commands touch outside themselves, so a test can stand in for each."""
+
+    def __init__(self, env=None):
+        self.env = os.environ if env is None else env
+        self.out = lambda text: print(text, flush=True)
+        self.err = lambda text: print(text, file=sys.stderr, flush=True)
+        self.ask = self._ask
+        self.secret = self._secret
+        self.run = lambda argv: subprocess.call(argv)
+        self.local_cloud = self.env.get("TIINY_DAEMONS_LOCAL_CLOUD") or LOCAL_CLOUD  # where to look for the DAEMONS local cloud
+        self.platform = sys.platform
+        self.python = sys.executable or "python3"
+        self.serving = None  # called with the running server, once it is listening
+        self.log = None  # where the gateway's one line a request goes (None: standard error)
+
+    @staticmethod
+    def _ask(prompt: str, default: str = "") -> str:
+        try:
+            got = input("%s%s: " % (prompt, " [%s]" % default if default else ""))
+        except EOFError:
+            raise Fail("Nothing was typed, so I stopped. Run the command again in a terminal window.") from None
+        return got.strip() or default
+
+    @staticmethod
+    def _secret(prompt: str) -> str:
+        try:
+            return getpass.getpass(prompt + " (nothing shows as you type): ")
+        except EOFError:
+            raise Fail("Nothing was typed, so I stopped. Run the command again in a terminal window.") from None
+
+
+# ---- small helpers ----
+def home_of(args, ctx: Context) -> str:
+    chosen = args.home or ctx.env.get(HOME_ENV) or os.path.dirname(config.DEFAULT_PATH)
+    return os.path.abspath(os.path.expanduser(chosen))
+
+
+def clean_key(typed: str) -> str:
+    """A typed or pasted key without the spaces and line ends that come along with it."""
+    return "".join((typed or "").split())
+
+
+def clean_url(typed: str, what: str) -> str:
+    text = (typed or "").strip()
+    if not text:
+        raise Fail("%s was left empty. Type it like http://192.168.1.20 and try again." % what)
+    if "://" not in text:
+        text = "http://" + text
+    try:
+        parts = urlsplit(text)
+        parts.port  # noqa: B018  (a bad port raises here)
+    except ValueError:
+        parts = None
+    if parts is None or parts.scheme not in ("http", "https") or not parts.hostname:
+        raise Fail("%s is not an address I can use. Type it like http://192.168.1.20 and try again." % what)
+    return text.rstrip("/")
+
+
+def yes(text: str) -> bool:
+    return (text or "").strip().lower().startswith("y")
+
+
+@contextlib.contextmanager
+def readable(path: str, what: str):
+    """Turn a file that is there but unusable into a sentence."""
+    try:
+        yield
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        raise Fail("%s (%s) can't be read. Run `%s setup` again to make it fresh, or put back a copy." % (what, path, CMD)) from None
+
+
+def load_config(home: str) -> Config:
+    path = os.path.join(home, "config.json")
+    if not os.path.exists(path):
+        raise Fail("The gateway isn't set up yet. Run `%s setup` first." % CMD)
+    with readable(path, "The settings file"):
+        return config.load(path)
+
+
+def save_config(home: str, cfg: Config) -> None:
+    config.save(os.path.join(home, "config.json"), cfg)
+
+
+def phones_of(home: str) -> Phones:
+    return Phones(os.path.join(home, "phones.json"))
+
+
+def check_tiiny(url: str, key: str):
+    """Ask the Tiiny for its model list: ('ok', n) | ('key', 0) | ('away', 0) | ('odd', status)."""
+    try:
+        up = upstream.ask(url, key, "GET", "/api/v1/models/", timeout=8)
+    except upstream.UpstreamError:
+        return "away", 0
+    try:
+        if up.status in (401, 403):
+            return "key", 0
+        if up.status != 200:
+            return "odd", up.status
+        try:
+            return "ok", len(json.loads(up.read_all(limit=4 * 1024 * 1024)).get("data", []))
+        except (ValueError, AttributeError, upstream.UpstreamError):
+            return "odd", up.status
+    finally:
+        up.close()
+
+
+def say_tiiny_problem(kind: str, url: str, status: int) -> str:
+    if kind == "away":
+        return ("Nothing answered at %s. Check the address (TiinyOS shows it) and that this computer is on the same "
+                "network as the Tiiny, then try again." % url)
+    if kind == "key":
+        return "The Tiiny did not accept that key. Copy it again from TiinyOS > Settings > API Key."
+    return "Something answered at %s but it did not act like a Tiiny (code %s). Check the address." % (url, status)
+
+
+def looks_like_litellm(url: str) -> bool:
+    try:
+        up = upstream.ask(url, "", "GET", "/health/liveliness", timeout=2)
+    except upstream.UpstreamError:
+        return False
+    try:
+        return up.status == 200 and b"alive" in up.read_all(limit=4096).lower()
+    except (upstream.UpstreamError, ValueError):
+        return False
+    finally:
+        up.close()
+
+
+# ---- setup ----
+def cmd_setup(args, ctx: Context) -> int:
+    home = home_of(args, ctx)
+    path = os.path.join(home, "config.json")
+    old: Optional[Config] = None
+    if os.path.exists(path):
+        try:
+            old = config.load(path)
+        except (OSError, ValueError, KeyError, TypeError):
+            ctx.out("The old settings file can't be read, so this will make a fresh one.")
+    url = clean_url(ctx.ask("Your Tiiny's address (like http://192.168.1.20)", old.tiiny_url if old else ""), "That address")
+    key = clean_key(ctx.secret("Your Tiiny's API key, from TiinyOS > Settings > API Key"))
+    if not key:
+        raise Fail("No key was typed. Copy it from TiinyOS > Settings > API Key and try again.")
+    kind, extra = check_tiiny(url, key)
+    if kind != "ok":
+        raise Fail(say_tiiny_problem(kind, url, extra))
+    ctx.out("The Tiiny answered, with %d model%s ready." % (extra, "" if extra == 1 else "s"))
+    cfg = Config(tiiny_url=url, tiiny_key=key, port=args.port or (old.port if old else config.DEFAULT_PORT),
+                 minds=list(old.minds) if old else [])
+    offer_local_cloud(cfg, ctx)
+    save_config(home, cfg)
+    ctx.out("Saved in %s (only you can read it)." % home)
+    ctx.out("Next: `%s serve` to start the gateway, then `%s pair` for a code to type into the app." % (CMD, CMD))
+    ctx.out("Other minds the gateway can fall back to: `%s minds add`." % CMD)
+    return 0
+
+
+def offer_local_cloud(cfg: Config, ctx: Context) -> None:
+    url = ctx.local_cloud
+    if any(m.url.rstrip("/") == url.rstrip("/") for m in cfg.minds) or not looks_like_litellm(url):
+        return
+    answer = ctx.ask("The DAEMONS local cloud is answering on this computer (%s). Add it as a mind, so chat can fall "
+                     "back to it when the Tiiny is busy or away? It stays in the house. (y or n)" % url, "n")
+    if not yes(answer):
+        return
+    key = clean_key(ctx.secret("The local cloud's key"))
+    mind = Mind(LOCAL_CLOUD_NAME, url, key, think=LOCAL_CLOUD_MODEL, quick=LOCAL_CLOUD_MODEL)
+    if minds.quick_check(mind, timeout=5):
+        cfg.minds.append(mind)
+        ctx.out("Added the local cloud as \"%s\"." % LOCAL_CLOUD_NAME)
+    else:
+        ctx.out("The local cloud did not accept that key, so it was not added. You can try again with `%s minds add`." % CMD)
+
+
+# ---- serve and demo ----
+def run_gateway(cfg: Config, phones: Phones, jobs: Jobs, ctx: Context, lines: List[str]) -> int:
+    try:
+        gate = make(cfg, phones, log=ctx.log, jobs=jobs)
+    except OSError as e:
+        if e.errno in ADDRESS_IN_USE:
+            raise Fail("Port %d is already in use, probably by another copy of the gateway. Stop that one, or use a "
+                       "different port with --port." % cfg.port) from None
+        raise Fail("I could not listen on port %d (%s). Try a different port with --port." % (cfg.port, type(e).__name__)) from None
+    port = gate.server_address[1]
+    try:
+        ctx.out("Gateway listening on http://127.0.0.1:%d (this computer only). Press Ctrl+C to stop." % port)
+        for line in lines:
+            ctx.out(line)
+        if ctx.serving:
+            ctx.serving(gate)
+        try:
+            gate.serve_forever(poll_interval=0.2)
+        except KeyboardInterrupt:
+            pass
+    finally:
+        gate.server_close()
+    ctx.out("Stopped.")
+    return 0
+
+
+def cmd_serve(args, ctx: Context) -> int:
+    home = home_of(args, ctx)
+    cfg = load_config(home)
+    if args.port is not None:
+        cfg.port = args.port
+    phones = phones_of(home)
+    with readable(phones.path, "The phones file"):
+        count = len(phones.list())
+    lines = ["%d phone%s paired." % (count, "" if count == 1 else "s")]
+    kind, extra = check_tiiny(cfg.tiiny_url, cfg.tiiny_key)
+    if kind == "ok":
+        lines.append("The Tiiny answered.")
+    else:
+        lines.append("Heads up: the Tiiny did not answer just now. %s" % say_tiiny_problem(kind, cfg.tiiny_url, extra))
+        lines.append("The gateway starts anyway and tries the Tiiny again for each message.")
+    return run_gateway(cfg, phones, Jobs(os.path.join(home, "jobs")), ctx, lines)
+
+
+def cmd_demo(args, ctx: Context) -> int:
+    stand = standin.start()
+    try:
+        with tempfile.TemporaryDirectory(prefix="tiiny-demo-") as folder:
+            cfg = Config(tiiny_url=stand.url, tiiny_key=standin.KEY, port=args.port)
+            phones = Phones(os.path.join(folder, "phones.json"))
+            code = phones.code("owner")
+            lines = ["DEMO: a pretend Tiiny answers, with made-up models and short canned replies. Nothing here is real,",
+                     "and nothing is kept: the phone you pair is forgotten when you press Ctrl+C.",
+                     "Pairing code: %s (good for %d minutes, one phone)" % (show_code(code), CODE_LIFETIME // 60),
+                     "Point your https tunnel at this port, as the guide says, then type the code into the app."]
+            return run_gateway(cfg, phones, Jobs(os.path.join(folder, "jobs")), ctx, lines)
+    finally:
+        stand.stop()
+
+
+# ---- pairing ----
+def show_code(code: str) -> str:
+    return code[:4] + "-" + code[4:]
+
+
+def cmd_pair(args, ctx: Context) -> int:
+    phones = phones_of(home_of(args, ctx))
+    kind = "chat" if args.chat_only else "owner"
+    with readable(phones.path, "The phones file"):
+        code = phones.code(kind)
+    ctx.out("Pairing code: %s" % show_code(code))
+    ctx.out("Good for %d minutes and one phone. It makes %s." % (
+        CODE_LIFETIME // 60, "a chat only phone (no downloading, loading or deleting)" if kind == "chat" else "an owner phone"))
+    ctx.out("Type it into the app while the gateway is running.")
+    return 0
+
+
+def cmd_phones(args, ctx: Context) -> int:
+    phones = phones_of(home_of(args, ctx))
+    with readable(phones.path, "The phones file"):
+        found = phones.list()
+    if not found:
+        ctx.out("No phones are paired yet. Make a code with `%s pair`." % CMD)
+        return 0
+    for p in found:
+        ctx.out("%s  (%s, paired %s)" % (p.name, "owner" if p.kind == "owner" else "chat only",
+                                         time.strftime("%Y-%m-%d", time.localtime(p.paired_at))))
+    ctx.out("To remove one: `%s revoke NAME`." % CMD)
+    return 0
+
+
+def cmd_revoke(args, ctx: Context) -> int:
+    name = " ".join(args.name)
+    phones = phones_of(home_of(args, ctx))
+    with readable(phones.path, "The phones file"):
+        gone = phones.revoke(name)
+    if not gone:
+        raise Fail("No phone named %s. `%s phones` lists them." % (name, CMD))
+    ctx.out("%s can no longer use the gateway." % name)
+    return 0
+
+
+# ---- minds ----
+def find_mind(cfg: Config, name: str) -> Optional[Mind]:
+    return next((m for m in cfg.minds if m.name.casefold() == name.strip().casefold()), None)
+
+
+def cmd_minds(args, ctx: Context) -> int:
+    home = home_of(args, ctx)
+    cfg = load_config(home)
+    action = getattr(args, "action", None) or "list"
+    if action == "list":
+        if not cfg.minds:
+            ctx.out("No other minds are set up. The Tiiny answers alone. Add one with `%s minds add`." % CMD)
+        for m in cfg.minds:
+            models = ", ".join("%s=%s" % (k, getattr(m, k)) for k in ("think", "quick", "speak") if getattr(m, k))
+            ctx.out("%s  %s  %s  %s%s" % (m.name, m.kind, m.url, "leaves home" if m.leaves_home else "stays home",
+                                          "  " + models if models else ""))
+        return 0
+    if action == "add":
+        return add_mind(args, ctx, home, cfg)
+    if action == "test":
+        chosen = [find_mind(cfg, args.name)] if args.name else list(cfg.minds)
+        if None in chosen:
+            raise Fail("No mind named %s. `%s minds` lists them." % (args.name, CMD))
+        if not chosen:
+            ctx.out("No other minds are set up, so there is nothing to test.")
+        bad = 0
+        for m in chosen:
+            ok = minds.quick_check(m, timeout=5)
+            bad += not ok
+            ctx.out("%s %s." % (m.name, "answered" if ok else "did not answer (check its address and key)"))
+        return 1 if bad else 0
+    if action == "remove":
+        m = find_mind(cfg, args.name)
+        if m is None:
+            raise Fail("No mind named %s. `%s minds` lists them." % (args.name, CMD))
+        cfg.minds.remove(m)
+        save_config(home, cfg)
+        ctx.out("Removed %s." % m.name)
+        return 0
+    raise Fail("Unknown minds action.")
+
+
+def add_mind(args, ctx: Context, home: str, cfg: Config) -> int:
+    name = (args.name if args.name is not None else ctx.ask("Name for this mind (phones see it when it answers)")).strip()
+    if not name:
+        raise Fail("A mind needs a name.")
+    if name.casefold() == "tiiny":
+        raise Fail("A mind can't be named tiiny: that name is the Tiiny's own. Pick another.")
+    if find_mind(cfg, name):
+        raise Fail("A mind named %s is already set up. Remove it first, or pick another name." % name)
+    kind = args.kind or ctx.ask("Kind (openai, acestep or singing)", "openai").strip().lower()
+    if kind not in config.MIND_KINDS:
+        raise Fail("The kind must be one of: %s." % ", ".join(config.MIND_KINDS))
+    url = clean_url(args.url if args.url is not None else ctx.ask("Where it is (its address, like http://127.0.0.1:4000)"), "That address")
+    models = {"think": "", "quick": "", "speak": ""}
+    if kind == "openai":
+        for field, label, given in (("think", "Model for thinking", args.think), ("quick", "Model for quick replies", args.quick),
+                                    ("speak", "Model for speaking", args.speak)):
+            models[field] = (given if given is not None else ctx.ask(label + " (blank for none)")).strip()
+        if not any(models.values()):
+            raise Fail("An openai mind needs at least one model to use: give --think, --quick or --speak, or answer the model questions.")
+    if args.leaves_home or args.stays_home:
+        leaves = bool(args.leaves_home)
+    else:
+        leaves = yes(ctx.ask("Does this mind leave home (for example, reach a service on the internet)? A phone must "
+                             "turn such minds on itself. (y or n)", "n"))
+    key = clean_key(ctx.secret("Its key (leave empty if it needs none)"))
+    mind = Mind(name, url, key, kind=kind, leaves_home=leaves, **models)
+    cfg.minds.append(mind)
+    save_config(home, cfg)
+    if minds.quick_check(mind, timeout=5):
+        ctx.out("Added %s, and it answered." % name)
+    else:
+        ctx.out("Added %s, but it did not answer just now. Check its address and key; `%s minds test %s` tries again." % (name, CMD, name))
+    return 0
+
+
+# ---- start at login ----
+def cmd_login(args, ctx: Context) -> int:
+    home = home_of(args, ctx)
+    folder = os.path.abspath(args.folder) if args.folder else login.default_folder(ctx.platform, home)
+    workdir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    uid = os.getuid() if hasattr(os, "getuid") else 0
+    try:
+        service = login.plan(ctx.platform, folder, ctx.python, home, workdir, uid)
+    except ValueError:
+        raise Fail("I don't know how to start things at login on %s. Run `%s serve` yourself when you want it." % (ctx.platform, CMD)) from None
+    try:
+        os.makedirs(folder, exist_ok=True)
+        with open(service.path, "wb") as f:
+            f.write(service.data)
+    except OSError:
+        raise Fail("I could not write %s. Check that you may write in that folder." % service.path) from None
+    ctx.out("Wrote %s. It holds no key; it only says to run the gateway when you log in." % service.path)
+    ctx.out("To turn it on, run this one command:")
+    ctx.out("    " + login.shown(service.command, ctx.platform))
+    if yes(ctx.ask("Turn it on now? (y or n)", "n")):
+        code = ctx.run(service.command)
+        if code != 0:
+            raise Fail("That command did not work (it stopped with code %s). Run it yourself to see why." % code)
+        ctx.out("Turned on.")
+    ctx.out("To undo it later: %s." % ", then ".join(service.undo))
+    return 0
+
+
+# ---- the parser ----
+def build_parser() -> argparse.ArgumentParser:
+    top = argparse.ArgumentParser(
+        prog="python3 -m tiinygate", allow_abbrev=False,
+        description="The Tiiny Daemons gateway (unofficial). Add --home FOLDER to any command to keep its files somewhere "
+                    "other than ~/.tiiny-daemons (or set %s)." % HOME_ENV)
+    sub = top.add_subparsers(dest="command")
+    sub.add_parser("setup", help="tell it where your Tiiny is and its key").add_argument("--port", type=int)
+    sub.add_parser("serve", help="run the gateway").add_argument("--port", type=int)
+    pair = sub.add_parser("pair", help="print a one-time code for a phone")
+    pair.add_argument("--chat-only", action="store_true", help="the code makes a chat only phone")
+    sub.add_parser("phones", help="list paired phones")
+    sub.add_parser("revoke", help="remove a phone").add_argument("name", nargs="+")
+    m = sub.add_parser("minds", help="the other minds the gateway can fall back to")
+    ms = m.add_subparsers(dest="action")
+    ms.add_parser("list", help="show them (the default)")
+    add = ms.add_parser("add", help="add one (its key is asked for, unseen)")
+    add.add_argument("--name")
+    add.add_argument("--kind")
+    add.add_argument("--url")
+    add.add_argument("--think")
+    add.add_argument("--quick")
+    add.add_argument("--speak")
+    add.add_argument("--leaves-home", action="store_true")
+    add.add_argument("--stays-home", action="store_true")
+    ms.add_parser("test", help="ask one (or all) whether it answers").add_argument("name", nargs="?")
+    ms.add_parser("remove", help="forget one").add_argument("name")
+    sub.add_parser("start-at-login", help="start the gateway when you log in").add_argument("--folder", help=argparse.SUPPRESS)
+    sub.add_parser("demo", help="try the app with a pretend Tiiny").add_argument("--port", type=int, default=config.DEFAULT_PORT)
+    return top
+
+
+def main(argv: Optional[List[str]] = None, ctx: Optional[Context] = None) -> int:
+    ctx = ctx or Context()
+    argv = list(sys.argv[1:] if argv is None else argv)
+    pre = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    pre.add_argument("--home")
+    known, rest = pre.parse_known_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(rest)
+    args.home = known.home
+    if not args.command:
+        ctx.out(parser.format_help())
+        return 0
+    handlers = {"setup": cmd_setup, "serve": cmd_serve, "pair": cmd_pair, "phones": cmd_phones, "revoke": cmd_revoke,
+                "minds": cmd_minds, "start-at-login": cmd_login, "demo": cmd_demo}
+    try:
+        return handlers[args.command](args, ctx)
+    except Fail as e:
+        ctx.err(str(e))
+        return 1
+    except KeyboardInterrupt:
+        ctx.err("Stopped.")
+        return 1
+    except Exception as e:  # never a traceback, and never the text of an exception (it could hold a key)
+        ctx.err("Something unexpected went wrong (%s). Try the command again; if it keeps happening, tell whoever "
+                "gave you the gateway which command it was." % type(e).__name__)
+        return 1

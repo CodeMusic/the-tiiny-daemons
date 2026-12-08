@@ -1,0 +1,216 @@
+# Set up the Tiiny Daemons gateway
+
+The Tiiny Daemons app is **unofficial**: it is not made by, or connected with, Tiiny AI.
+
+The app on your iPhone cannot talk to your Tiiny directly from anywhere in the world. So a small program, the
+**gateway**, runs on a computer at home. It stands between your phone and your Tiiny, lets in only phones you have
+paired, and keeps your Tiiny's key to itself.
+
+```
+ iPhone  --https-->  a tunnel  -->  the gateway (your home computer)  -->  your Tiiny
+```
+
+This guide takes about half an hour. Each step says which computer to use: **home computer** (the one that stays on and
+is on the same network as your Tiiny) or **iPhone**.
+
+If you only want to look around first, skip to [Try it without a Tiiny](#try-it-without-a-tiiny).
+
+## What you need
+
+- A Tiiny Pocket, switched on and on your home network.
+- A home computer (Mac, Windows or Linux) that can stay on. It needs **Python 3.9 or newer**. To check, open a terminal
+  (on Windows, Command Prompt or PowerShell) and type `python3 --version`. On Windows the command may be `py` instead of
+  `python3`; use whichever answers. If neither does, install Python from python.org first.
+- Nothing else to install: the gateway uses only what Python comes with.
+- An iPhone with the app (not published yet; see the [README](../../README.md)).
+- One way to give your home computer a public `https` address. Step 4 has two choices: no domain name needed, or your own.
+
+Commands below are written `python3 -m tiinygate ...`. Type them in a terminal **in the `gateway` folder** of this
+project (`cd` into it first).
+
+## 1. Get the gateway (home computer)
+
+Download this project (the green Code button on its GitHub page, then Download ZIP; unpack it) or, if you use git:
+
+```
+git clone https://github.com/CodeMusic/the-tiiny-daemons.git
+```
+
+Then open a terminal in the project's `gateway` folder:
+
+```
+cd the-tiiny-daemons/gateway
+```
+
+## 2. Find your Tiiny's address and key
+
+The address is the Tiiny's address on your home network, for example `http://192.168.1.20`. TiinyOS shows it.
+
+**The key is in TiinyOS > Settings > API Key.** Keep that page open; the next step asks for it.
+
+## 3. Set up (home computer)
+
+```
+python3 -m tiinygate setup
+```
+
+It asks for the address, then the key. The key is typed **unseen**: nothing appears as you paste or type it. That is
+normal. Spaces and line breaks that come along with a paste are removed for you.
+
+It then asks the Tiiny a simple question to check both. You will see one of:
+
+- `The Tiiny answered, with 2 models ready.` and the settings are saved. Only you can read the file
+  (in `.tiiny-daemons` in your home folder).
+- `Nothing answered at ...`: the address is wrong, or this computer is not on the Tiiny's network.
+- `The Tiiny did not accept that key.`: copy it again from TiinyOS > Settings > API Key.
+
+Nothing is saved until the check passes. If the DAEMONS local cloud is running on this computer, setup also offers to
+add it as a second mind (see [Other minds](#6-other-minds-optional)); answer `n` if you do not know what that is.
+
+Then start the gateway:
+
+```
+python3 -m tiinygate serve
+```
+
+It says `Gateway listening on http://127.0.0.1:4710 (this computer only)`. Leave this window open. Press Ctrl+C to stop it.
+Step 7 makes it start by itself when you log in.
+
+## 4. Give it a public address (home computer)
+
+The app reaches your gateway through an `https` address that anyone on the internet could, in principle, type. The
+tunnel is what makes that address. Choose one:
+
+- **No domain name: Tailscale Funnel.** Free to try, nothing to buy.
+- **A domain of your own: Cloudflare Tunnel.**
+
+The steps for each are in **[tunnels.md](tunnels.md)**. Come back here when you have an address like
+`https://something.example`.
+
+**Check that it really works.** On your iPhone (or any computer), open this in a browser, with your own address:
+
+```
+https://YOUR-ADDRESS/health
+```
+
+You should see `{"gateway": "tiiny-daemons", "version": 1}`. If you do, the road from the internet to your gateway is
+open. If you do not, see [troubleshooting.md](troubleshooting.md).
+
+## 5. Pair your iPhone
+
+**Home computer**, in a second terminal window (the gateway keeps running in the first):
+
+```
+python3 -m tiinygate pair
+```
+
+It prints a code like `7EZU-K2XC`. It is good for **10 minutes and one phone**.
+
+**iPhone**: open the app, type your public address and the code.
+
+The app trades the code for a key of its own, kept on that phone. The gateway keeps only a scrambled copy. To see who
+is paired:
+
+```
+python3 -m tiinygate phones
+```
+
+**Two kinds of phone.** The default is an *owner* phone, which can do everything the app offers, including downloading,
+loading and deleting models on the Tiiny. For a family member or a friend who should only chat, make a *chat only* code:
+
+```
+python3 -m tiinygate pair --chat-only
+```
+
+## 6. Other minds (optional)
+
+If your Tiiny is busy or switched off, the gateway can ask other AI services you already run, in order. A phone is told
+whenever an answer came from somewhere other than the Tiiny.
+
+```
+python3 -m tiinygate minds add
+```
+
+It asks for a name, where it is, which models to use, and its key (unseen). It asks one more thing: **does this mind leave
+home?** The default is **no**. Say yes only for a service on the internet (so your words would leave the house); a phone
+then uses it only if its owner turned that on.
+
+Other commands:
+
+```
+python3 -m tiinygate minds            # list them (no keys shown)
+python3 -m tiinygate minds test       # ask each whether it answers
+python3 -m tiinygate minds remove NAME
+```
+
+A mind cannot be named `tiiny`. The kinds are `openai` (any service that speaks the usual chat way), `acestep` (makes
+whole songs) and `singing`.
+
+## 7. Start at login (home computer)
+
+```
+python3 -m tiinygate start-at-login
+```
+
+It writes the file your system needs, says where, and prints **one command** that turns it on. Run that command. (It
+also offers to run it for you; the default is no.) The file holds no key.
+
+The same goes for your tunnel: Tailscale and Cloudflare each have their own way to stay on after a restart, in
+[tunnels.md](tunnels.md).
+
+## A lost or replaced phone
+
+**Home computer:**
+
+```
+python3 -m tiinygate phones
+python3 -m tiinygate revoke "Name Of Phone"
+```
+
+That phone's key stops working at once. Pair the new phone with a new code (step 5). A code nobody used stops working
+after 10 minutes.
+
+## Try it without a Tiiny
+
+```
+python3 -m tiinygate demo
+```
+
+This runs the gateway over a **pretend Tiiny** with made-up models and short canned replies, with its own temporary
+settings, and prints a pairing code. Your real settings are not touched, and everything is forgotten when you press
+Ctrl+C. Point your tunnel at the port it prints (step 4), then pair the app as in step 5.
+
+## Undo everything
+
+Do these in any order; each is independent.
+
+1. **Stop the gateway**: Ctrl+C in its window.
+2. **Stop it starting at login**: `start-at-login` printed the way to undo it when you ran it (a command, then deleting
+   the file). Run those.
+3. **Close the tunnel**: see the end of [tunnels.md](tunnels.md).
+4. **Forget your settings and phones**: delete the folder `.tiiny-daemons` in your home folder. That removes the saved
+   key and every pairing. (Delete the project folder too if you like.)
+5. **On the iPhone**: delete the app.
+
+If you want to be thorough, change the Tiiny's key in TiinyOS > Settings > API Key, if it offers that.
+
+## What is and is not on the internet
+
+Plainly, so you can decide:
+
+- **A public address exists.** Anyone who learns it can reach your gateway's door. They can ask `/health` (it says only
+  that a gateway is there) and try to pair.
+- **Everything else needs a phone's key.** The gateway lets through a fixed list of things the app does (chat, speech,
+  songs, listing models, and for owner phones, managing them). It **never** lets anyone shut down, restart or reset your
+  Tiiny, change its Wi-Fi, reach its accounts or passwords, or anything not on the list.
+- **Pairing needs a code from your screen.** Codes are 8 characters, last 10 minutes and work once. Ten wrong tries in ten
+  minutes blocks pairing for ten minutes for everyone, so guessing does not get far.
+- **Your Tiiny's key stays on the home computer.** Phones never see it. They hold keys of their own, which you can
+  cancel one by one.
+- **Your words are not kept by the gateway.** It writes one short line per request (what was asked for and how it
+  went), never a key or any message text. Answers and songs pass through; finished songs are kept for a short while
+  in the settings folder so the app can fetch them.
+- **The tunnel's company carries your traffic.** With Cloudflare it passes through their servers. Read each company's own
+  privacy page if that matters to you.
+- **It is a small program written by one person and not checked by outside experts.** Run it on a computer you trust,
+  keep Python up to date, and do not point a tunnel at anything but this gateway.
