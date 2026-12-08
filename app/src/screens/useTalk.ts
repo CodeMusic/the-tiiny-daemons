@@ -5,6 +5,7 @@ import { Alert, AppState } from 'react-native';
 import phoneMind from '../../modules/phone-mind';
 import type { How } from '../chat/answers';
 import { answers } from '../chat/running';
+import { thinkingSwitch } from '../chat/thinking';
 import { canSwitchThinking, chooseModel } from '../chat/turns';
 import { runCommand, sendTyped, usable, type Choice, type Command, type Typed } from '../commands/run';
 import { runs } from '../commands/running';
@@ -13,8 +14,6 @@ import { askMinds } from '../minds/chain';
 import type { Gateway, HomeCommand, Model } from '../net/gateway';
 import { chats, keep } from '../store/db';
 import type { Settings } from '../store/settings';
-
-const THINKING = 'chat-thinking';
 
 export type ChatProps = { gateway: Gateway, settings: Settings, commands: HomeCommand[] | null, up: boolean };
 type Options = ChatProps & {
@@ -36,7 +35,7 @@ type Options = ChatProps & {
 export function useTalk({ gateway, settings, commands, up, thread, daemon, gate, system, begin, onSaid, onAnswered }: Options) {
   const [newModel, setNewModel] = useState(''); // for a conversation not begun yet
   const [picks, setPicks] = useState(0);
-  const [thinkingOn, setThinkingOn] = useState(() => keep.get(THINKING) === 'yes');
+  const [thinkingOn, setThinkingOn] = useState(thinkingSwitch(keep, daemon).on);
   const { models, away, look } = useModels(gateway, up);
   const awake = useAwake();
   useEffect(() => (up && awake && thread !== null ? runs.look(thread, gateway) : undefined), [up, awake, thread, gateway]);
@@ -92,7 +91,7 @@ export function useTalk({ gateway, settings, commands, up, thread, daemon, gate,
 
   const think = (on: boolean) => {
     setThinkingOn(on);
-    keep.set(THINKING, on ? 'yes' : 'no');
+    thinkingSwitch(keep, daemon).set(on);
   };
 
   return {

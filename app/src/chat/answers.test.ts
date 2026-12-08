@@ -59,6 +59,31 @@ describe('an answer', () => {
     expect(answers.why(chats.messages(thread)[1].id)).toBeTruthy();
   });
 
+  it('that is thinking and no words says so, can be tried again, and is neither scored nor history', async () => {
+    const scored: string[][] = [];
+    const scoring = { ...how, thinking: true, onAnswered: (...said: string[]) => { scored.push(said); } };
+    answers.send(thread, 'Hi', scoring);
+    turns[0].say({ by: 'tiiny', thinking: 'Hmm. Well.' });
+    turns[0].finish('');
+    await settle();
+    const { id, state } = chats.messages(thread)[1];
+    expect([state, answers.why(id)]).toEqual(['partial', 'No answer came.']); // partial and last: Messages offers Try again
+    expect(scored).toEqual([]);
+
+    answers.send(thread, 'Are you there?', scoring);
+    expect(turns[1].question.messages).toEqual([{ role: 'user', content: 'Hi\n\nAre you there?' }]);
+    turns[1].say({ thinking: 'Hm.' });
+    turns[1].finish('');
+    await settle();
+    answers.retry(thread, scoring);
+    turns[2].finish('Yes.');
+    await settle();
+    const last = chats.messages(thread).at(-1)!;
+    expect(last).toMatchObject({ text: 'Yes.', state: 'whole' });
+    expect(answers.why(last.id)).toBeNull();
+    expect(scored).toEqual([['Hi\n\nAre you there?', 'Yes.']]);
+  });
+
   it('that turns out to have been thinking so far goes there', async () => {
     answers.send(thread, 'Hi', how);
     turns[0].say({ text: 'Hm' });

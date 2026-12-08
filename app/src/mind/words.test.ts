@@ -63,11 +63,19 @@ describe('feeling', () => {
     expect(feeling(feel({ sad: 9 }, base), 0, cfg).words).toBe('a little sad');
     expect(feeling(feel({ sad: 5 }, base), 0, cfg).words).toBe('itself, at ease');
   });
-  it('under 2 is silent before rounding, not after', () => {
-    expect(feeling(feel({ sad: 1.6 }), 0, cfg)).toEqual({ off: [], words: 'itself, at ease' });
-    expect(feeling(feel({ sad: 1.99, glad: -1.99 }), 0, cfg).words).toBe('itself, at ease');
-    expect(feeling(feel({ sad: 2 }), 0, cfg).words).toBe('a little sad');
-    expect(moodWords(feel({ sad: 1.6 }), 0, cfg)).toContain('at ease');
+  it('under 2 is silent, going by the whole number that is shown', () => {
+    for (const v of [1.5, 1.6, 1.99]) {
+      expect(feeling(feel({ sad: v }), 0, cfg)).toEqual({ off: ['sad'], words: 'a little sad' });
+      expect(feeling(feel({ sad: -v }), 0, cfg).words).toBe('a little light-hearted');
+      expect(moodWords(feel({ sad: v }), 0, cfg)).toContain('a little sad');
+    }
+    expect(feeling(feel({ sad: 1.49, glad: -1.49 }), 0, cfg).words).toBe('itself, at ease');
+    expect(moodWords(feel({ sad: 1.49 }), 0, cfg)).toContain('at ease');
+  });
+  it('praise that made it 2 gladder is still felt a while after', () => {
+    const praised = push(feel({}), { glad: 2 }, 'praise', false, 0, cfg);
+    expect(feeling(praised, H / 2, cfg).words).toBe('a little glad');
+    expect(feeling(praised, 2 * H, cfg).words).toBe('itself, at ease');
   });
   it('one axis off base names that axis, with its degree', () => {
     expect(feeling(feel({ sad: 2 }), 0, cfg)).toEqual({ off: ['sad'], words: 'a little sad' });

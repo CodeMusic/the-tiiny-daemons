@@ -62,14 +62,14 @@ export function personalityWords(p: Record<Trait, number>): string {
 
 type Off = { axis: Axis, dev: number, r: number };
 
-/** The moods 2 or more (in whole points) from base, in the order of AXES. */
+/** The moods 2 or more from base, going by whole points, as they are shown; in the order of AXES. */
 function offBase(mind: Mind, now: number, cfg: MindConfig): Off[] {
   const n = normalize(mind, isTime(now) ? now : 0);
   const mood = moodAt(n, now, cfg);
   return AXES.map((axis) => {
     const dev = mood[axis] - n.base.m[axis];
     return { axis, dev, r: Math.round(Math.abs(dev)) };
-  }).filter((x) => Math.abs(x.dev) >= 2);
+  }).filter((x) => x.r >= 2);
 }
 
 /** The feeling the spec has for some of these, and the moods it is made of. */
