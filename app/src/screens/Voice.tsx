@@ -12,7 +12,7 @@ import { listOf } from '../tiiny/list';
 import { comingWords, sizeWords } from '../tiiny/models';
 import { themed } from '../theme/use';
 import { askVoice } from '../voice/ask';
-import { speaker } from '../voice/running';
+import { hush, speaker } from '../voice/running';
 import { stepsOf, type Asker } from '../voice/steps';
 import { Action } from './Bubble';
 import { Bar, confirm } from './parts';
@@ -40,6 +40,7 @@ export function useVoice(gateway: Gateway, settings: Settings, models: Model[] |
 
   const press = ({ id, text, home }: Speakable) => {
     if (speaker.doing(id)) return speaker.stop();
+    hush();
     const away = home ? { ...settings.away, world: false } : settings.away;
     void speaker.speak({ id, text }, daemon, {
       ask: askVoice(gateway, away), voice, phone: away.phone, ready: (signal) => stepsOf(gateway, keep).press(settings, asker(daemon), signal),

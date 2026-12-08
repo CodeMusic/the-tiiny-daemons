@@ -6,10 +6,12 @@ palette maths on made-up sprites, and the secrets scan. What needs Pillow (the t
 library, for reading the sprites): the tests that build a small stand-in for the companion checkout and run the tool
 over it; they say so and skip when Pillow is missing. Nothing here reads the real companion checkout.
 """
+import base64
 import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import struct
 import sys
@@ -30,6 +32,7 @@ DATA = REPO / "app" / "data"
 VENDOR = REPO / "app" / "vendor" / "companion"
 KEYS = ["bg", "card", "text", "mine", "mineText", "theirs", "theirsText", "accent"]
 PAIRS = [("text", "bg"), ("text", "card"), ("mineText", "mine"), ("theirsText", "theirs"), ("accent", "bg"), ("accent", "card")]
+HARP = {"sample_rate": 22050, "root_midi": 60, "loop_start": None, "loop_end": None, "attack_ms": 0, "decay_ms": 0, "sustain": 1.0, "release_ms": 250}
 TRAITS = ["O", "C", "E", "A", "N"]
 MOODS = ["glad", "mad", "sad", "afraid", "companionship", "belonging", "engagement", "excitement"]
 
@@ -111,6 +114,12 @@ class TheData(unittest.TestCase):
         for r in rows():
             self.assertEqual(text.count('require("./%s")' % r["sprite"]), 1, r["id"])
         self.assertEqual(text.count("require("), 399)
+
+    def test_the_harp_is_a_sound_the_app_can_play(self):
+        harp = (DATA / "harp.ts").read_text(encoding="utf-8")
+        wav = base64.b64decode(re.search(r'"wav":\s*"([^"]+)"', harp).group(1))
+        self.assertEqual(wav[:4] + wav[8:12], b"RIFFWAVE")
+        self.assertEqual(struct.unpack("<HHIIHH", wav[20:36])[:3], (1, 1, 22050))
 
     def test_the_vendored_readme_names_every_file_the_tool_vendors(self):
         readme = (VENDOR / "README.md").read_text(encoding="utf-8")
@@ -270,6 +279,9 @@ class TheCheck(unittest.TestCase):
                  "songs": {"1": ["1"], "2": ["1", "2"], "3": ["3"], "5": ["5"]}, "summons": {"1": [0, [0, 2]], "5": [0, [1]]}, "shiny": {"1": [[0, 61]], "5": [[0, 1]]},
                  "chorus": {"2": [{"notes": [[60, 1.0]], "bass": [[36, 2.0]], "tonic": 0, "minor": False, "key": "C major", "bpm": 90, "words": None}]}}
         (server / "data" / "songs.json").write_text(json.dumps(songs), encoding="utf-8")
+        (server / "data" / "sounds").mkdir()
+        (server / "data" / "sounds" / "harp.wav").write_bytes(b"RIFF a harp")
+        (server / "data" / "sounds" / "instruments.json").write_text(json.dumps({"harp": dict(HARP, file="harp.wav", edition="CONTENT"), "flute": {}}))
         (server / "data" / "week.json").write_text('{"days": []}', encoding="utf-8")
         for rel in cd.COPIES:
             if rel.endswith(".json"):
@@ -304,6 +316,19 @@ class TheCheck(unittest.TestCase):
         self.assertEqual([r["name"] for r in d], ["ALPHA", "BETA GAMMA", "DELTA"])
         self.assertEqual(d[1]["base"]["p"], cd.base_traits(["LOGIC", "SWARM"]))
         self.assertTrue((self.repo / "app/data/sprites/2.png").exists())
+
+    def test_the_harp_comes_with_how_it_is_played(self):
+        self.run_tool("--write")
+        text = (self.repo / "app/data/harp.ts").read_text(encoding="utf-8")
+        harp = json.loads(text[text.index("= {") + 2:].strip().rstrip(";"))
+        self.assertEqual(base64.b64decode(harp.pop("wav")), b"RIFF a harp")
+        self.assertEqual(harp, HARP)
+
+    def test_it_refuses_when_there_is_no_harp(self):
+        (self.src / "server/data/sounds/harp.wav").unlink()
+        code, said = self.run_tool("--write")
+        self.assertEqual(code, 3)
+        self.assertIn("harp", said)
 
     def test_a_changed_copy_is_stale(self):
         self.run_tool("--write")

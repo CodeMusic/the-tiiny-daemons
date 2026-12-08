@@ -10,10 +10,10 @@ import { PLAIN_VOICE, type Voices } from './recipe';
 import { takeTurn } from './turn';
 import { piecesOf, sayable } from './words';
 
-/** The phone's own sound (sound.ts). play and say are over when it has been heard or the signal comes; they fail if none of it was heard. */
+/** The phone's own sound (sound.ts). play and say are over when it has been heard or the signal comes; they fail if none of it was heard. `at` is told how far in it is. */
 export type Sound = {
   begin(): Promise<void>;
-  play(file: string, signal: AbortSignal): Promise<void>;
+  play(file: string, signal: AbortSignal, at?: (seconds: number) => void): Promise<void>;
   say(text: string, signal: AbortSignal): Promise<void>;
   end(): void;
 };

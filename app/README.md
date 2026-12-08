@@ -54,4 +54,6 @@ xcrun simctl launch SIMULATOR-ID com.codemusic.tiinydaemons
 - Speaking (`src/voice`): the Tiiny's voice model, a few sentences at a time, what it made being kept to hear again. Every word given to any
   voice has been through the companion's `sayable()`. If the Tiiny can't, another mind that speaks may, then the iPhone's own voice.
   `modules/sound-cut`, which is native, says when a call, Siri or headphones taken out should end it.
-- `expo-asset` is listed only to keep it at Expo's own version: left to itself, npm fetches a newer one for `expo-audio`, which won't build.
+- Singing (`src/song`): a daemon's own verse, its melody made on the phone in small steps so that nothing freezes, with the sung voice over it
+  where `tools/render_sung.py` has had one made (`data/sung`). `modules/sound-read`, which is native, decodes that.
+- `expo-asset` finds the sung voices. It is also listed to keep it at Expo's own version: left to itself, npm fetches a newer one for `expo-audio`, which won't build.

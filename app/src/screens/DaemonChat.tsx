@@ -1,5 +1,5 @@
 // The DAEMON tab, with one chosen: meeting it, and then the one conversation there is with it. All words DRAFT.
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -10,6 +10,7 @@ import { talkMoves } from '../mind/minds';
 import { mindConfig, scoring } from '../mind/running';
 import { chats, minds } from '../store/db';
 import { themed } from '../theme/use';
+import { hush } from '../voice/running';
 import { ModelButton, ModelMissing, ModelSheet } from './ChatSheets';
 import { Composer } from './Composer';
 import { FacesHere, type Faces } from './faces';
@@ -18,6 +19,7 @@ import { Messages } from './Messages';
 import { Picture } from './Profile';
 import { useShrink } from './Shrink';
 import { crisp, Sprite } from './Sprite';
+import { SingButton, SongWords } from './Song';
 import { SpeaksHere } from './speaks';
 import { useRounds, useTalk, type ChatProps } from './useTalk';
 import { useVoice, VoiceNotice } from './Voice';
@@ -55,6 +57,8 @@ export function DaemonChat({ daemon, onLeave, ...props }: ChatProps & { daemon: 
 
   const speak = useVoice(props.gateway, props.settings, model.models, daemon);
 
+  useEffect(() => hush, []); // another daemon, or none, and this one is left
+
   const { place } = shrink;
   const faces = useMemo((): Faces => ({
     mine: <Picture name={profile.picture} person={profile.name} size={FACE} />,
@@ -75,6 +79,7 @@ export function DaemonChat({ daemon, onLeave, ...props }: ChatProps & { daemon: 
             <Text style={styles.arrow}>{'‹'}</Text>
             <Text style={styles.name} maxFontSizeMultiplier={1.4}>{daemon.name}</Text>
           </Pressable>
+          {thread !== null && <SingButton daemon={daemon} />}
           <ModelButton end {...model} onPress={pickModel} />
         </View>
         <ModelMissing chosen={model.chosen} onPress={pickModel} />
@@ -84,6 +89,7 @@ export function DaemonChat({ daemon, onLeave, ...props }: ChatProps & { daemon: 
           : <FacesHere value={faces}><SpeaksHere value={speak}><Messages thread={thread} rounds={rounds} onRetry={retry} /></SpeaksHere></FacesHere>}
 
         {thread !== null && <VoiceNotice gateway={props.gateway} settings={props.settings} daemon={daemon} up={props.up} />}
+        {thread !== null && <SongWords daemon={daemon} />}
         <Composer answering={answering} hint={thread === null ? `Say hello to ${daemon.name}` : 'Message'} onSend={send} onStop={stop} />
         <ModelSheet up={choosing} {...model} onClose={() => setChoosing(false)} />
       </KeyboardAvoidingView>

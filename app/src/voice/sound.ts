@@ -4,20 +4,20 @@ import { createAudioPlayer, setAudioModeAsync, setIsAudioActiveAsync, type Audio
 import * as Speech from 'expo-speech';
 
 import { CutOff } from '../net/sse';
-import { clipUri } from '../store/media';
 import type { Sound } from './speak';
 import { sayable } from './words';
 
 const LOAD_MS = 8_000; // it is on this phone: longer, and it can't be played
 const NEAR_S = 0.4; // this close to its end, paused is ended
 
-export const sound: Sound = {
+/** `uriOf` says where a file is. */
+export const soundOf = (uriOf: (file: string) => string): Sound => ({
   begin: () => setAudioModeAsync({ playsInSilentMode: true, interruptionMode: 'doNotMix' }),
   end: () => { setIsAudioActiveAsync(false).catch(() => {}); }, // what was playing before may go on
 
-  play: (file, signal) => new Promise((ok, fail) => {
+  play: (file, signal, at) => new Promise((ok, fail) => {
     if (signal.aborted) return fail(new CutOff('stopped'));
-    const player = createAudioPlayer(clipUri(file), { updateInterval: 100, keepAudioSessionActive: true });
+    const player = createAudioPlayer(uriOf(file), { updateInterval: at ? 40 : 100, keepAudioSessionActive: true });
     let heard = false;
     const over = (wrong?: Error) => {
       clearTimeout(timer);
@@ -38,6 +38,7 @@ export const sound: Sound = {
       if (s.playing && s.currentTime > 0) {
         heard = true;
         clearTimeout(timer);
+        at?.(s.currentTime);
       } else if (heard && s.timeControlStatus === 'paused') over(s.currentTime >= s.duration - NEAR_S ? undefined : new CutOff('stopped'));
     });
     signal.addEventListener('abort', stop);
@@ -59,4 +60,4 @@ export const sound: Sound = {
       onError: () => { over(); fail(new Error('it could not be said')); },
     });
   }),
-};
+});

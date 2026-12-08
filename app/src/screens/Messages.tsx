@@ -4,7 +4,7 @@ import { Keyboard, ScrollView, StyleSheet, View, type NativeScrollEvent, type Na
 
 import { answers } from '../chat/running';
 import { chats } from '../store/db';
-import { speaker } from '../voice/running';
+import { hush } from '../voice/running';
 import { Action, Answer, Arriving, Said } from './Bubble';
 import { Small } from './parts';
 import { Ran } from './Ran';
@@ -29,7 +29,7 @@ export function Messages({ thread, rounds, onRetry }: Props) {
     latest.current();
   }, []);
 
-  useEffect(() => () => speaker.stop(), [thread]); // another conversation, and the last is left
+  useEffect(() => hush, [thread]); // another conversation, and the last is left
 
   const all = useMemo(() => (thread === null ? [] : chats.messages(thread)), [thread, rounds]);
   const ran = useMemo(() => new Map(thread === null ? [] : chats.runs(thread).map((r) => [r.message, r])), [thread, rounds]);

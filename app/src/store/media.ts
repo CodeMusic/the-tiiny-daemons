@@ -1,4 +1,4 @@
-// Files of the app's own: what commands sent, and what was spoken, each in a folder. Only a file's name is kept in the database: where an
+// Files of the app's own: what commands sent, what was spoken, and songs, each in a folder. Only a file's name is kept in the database: where an
 // app's documents are changes when it is updated.
 import { Directory, File, FileMode, Paths } from 'expo-file-system';
 
@@ -27,6 +27,7 @@ function filesIn(folder: Directory): Files {
 
 const sent = new Directory(Paths.document, 'commands');
 const spoken = new Directory(Paths.document, 'spoken');
+const songs = new Directory(Paths.cache, 'songs');
 
 /** Pictures, sounds and videos that commands sent. */
 export const media = filesIn(sent);
@@ -35,3 +36,7 @@ export const mediaUri = (name: string): string => new File(sent, name).uri;
 /** What was spoken. */
 export const clipFiles = filesIn(spoken);
 export const clipUri = (name: string): string => new File(spoken, name).uri;
+
+/** Daemons' songs, as last made: they can be made again. */
+export const songFiles = filesIn(songs);
+export const songUri = (name: string): string => new File(songs, name).uri;

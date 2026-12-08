@@ -9,7 +9,7 @@ copies run unchanged. They carry no note of their own, because a note would coun
 
 - `src/psyche/personaof.ts`, `src/psyche/voices.ts`, `src/psyche/gender.ts`, `src/psyche/sing.ts`
 - `src/machine/say.ts` (`sayable()`, the way DAEMONS is said DAY-mons)
-- `src/damagotchi/ownsong.ts`, `src/game/save/growth.ts`
+- `src/damagotchi/ownsong.ts`, `src/shared/songmix.ts`, `src/game/save/growth.ts`
 - `data/week.json`
 
 **Stand-ins**, cut by the tool from named lines of files whose other imports reach the companion's server (each says so in its first line):
@@ -22,4 +22,5 @@ copies run unchanged. They carry no note of their own, because a note would coun
 - `data/species.json`
 - `data/songs.json`
 
-Metro resolves the copies' `./x.js` imports to `x.ts` through `app/metro.config.js`. Nothing here is Nintendo's; the sprites are in `app/data/sprites/`.
+Metro resolves the copies' `./x.js` imports to `x.ts` through `app/metro.config.js`. Nothing here is Nintendo's; the sprites are in `app/data/sprites/`, and the harp that plays the songs,
+made for the project, is in `app/data/harp.ts`.
