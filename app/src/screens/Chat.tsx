@@ -1,20 +1,24 @@
 // The CHAT tab: one conversation at a time, its answers as they arrive. All words DRAFT.
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Alert, AppState, Keyboard, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { Alert, AppState, Keyboard, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import phoneMind from '../../modules/phone-mind';
 import type { How } from '../chat/answers';
 import { answers } from '../chat/running';
 import { canSwitchThinking, chooseModel, systemMessage, thinkers, titleOf } from '../chat/turns';
+import { runCommand, sendTyped, usable, type Choice, type Command, type Typed } from '../commands/run';
+import { runs } from '../commands/running';
 import { askMinds } from '../minds/chain';
-import type { Gateway, Model } from '../net/gateway';
+import type { Gateway, HomeCommand, Model } from '../net/gateway';
 import { chats, keep } from '../store/db';
 import type { Settings } from '../store/settings';
 import { colour } from '../theme/theme';
 import { Action, Answer, Arriving, Said } from './Bubble';
 import { ModelSheet, ThreadsSheet } from './ChatSheets';
+import { Composer } from './Composer';
 import { Small } from './parts';
+import { Ran } from './Ran';
 
 const THINKING = 'chat-thinking';
 const MODE = 'regular';
@@ -22,24 +26,27 @@ const AT_ONCE = 30; // messages drawn, until earlier ones are asked for
 const NEAR = 40; // this close to the end is at it
 const CUT_OFF = 'This answer was cut off.';
 
-export function Chat({ gateway, settings, up }: { gateway: Gateway, settings: Settings, up: boolean }) {
+type Props = { gateway: Gateway, settings: Settings, commands: HomeCommand[] | null, up: boolean };
+
+export function Chat({ gateway, settings, commands, up }: Props) {
   const [thread, setThread] = useState<number | null>(() => chats.threads(MODE)[0]?.id ?? null);
   const [newModel, setNewModel] = useState(''); // for a conversation not begun yet
   const [picks, setPicks] = useState(0);
   const [sheet, setSheet] = useState<'threads' | 'model' | null>(null);
   const [deletes, setDeletes] = useState(0);
-  const [draft, setDraft] = useState('');
   const [thinkingOn, setThinkingOn] = useState(() => keep.get(THINKING) === 'yes');
   const { models, away, look } = useModels(gateway, up);
   const rounds = useSyncExternalStore(answers.subscribe, answers.rounds);
+  const ranRounds = useSyncExternalStore(runs.subscribe, runs.rounds);
   const { top } = useSafeAreaInsets();
-  const { fontScale } = useWindowDimensions();
+  const awake = useAwake();
+  useEffect(() => (up && awake && thread !== null ? runs.look(thread, gateway) : undefined), [up, awake, thread, gateway]);
 
   const own = useMemo(() => (thread === null ? newModel : chats.thread(thread)?.model ?? ''), [thread, newModel, picks]);
   const chosen = chooseModel(models, own, settings.models.quick);
   const switchable = canSwitchThinking(models?.find((m) => m.id === chosen.id));
   const answering = thread !== null && answers.live(thread) !== null;
-  const threads = useMemo(() => (sheet === 'threads' ? chats.threads(MODE) : []), [sheet, rounds, deletes]);
+  const threads = useMemo(() => (sheet === 'threads' ? chats.threads(MODE) : []), [sheet, rounds, ranRounds, deletes]);
 
   const how = (): How => ({
     ask: askMinds(gateway, settings.away, phoneMind),
@@ -54,16 +61,30 @@ export function Chat({ gateway, settings, up }: { gateway: Gateway, settings: Se
     setSheet(null);
   };
 
-  const send = () => {
-    const words = draft.trim();
-    if (!words || answering) return;
+  // Into this conversation, begun if need be.
+  const say = (words: Typed, into: (to: number) => void) => {
+    const to = thread ?? chats.newThread({ mode: MODE, title: titleOf(words), model: newModel });
+    into(to);
+    setThread(to);
+  };
+
+  // The one way to a command: what was typed in the box, when Send is pressed.
+  const sending = useRef(false);
+  const send = async (words: Typed, sent: () => void) => {
+    if (sending.current || answering) return;
+    sending.current = true;
     try {
-      const to = thread ?? chats.newThread({ mode: MODE, title: titleOf(words), model: newModel });
-      answers.send(to, words, how());
-      setThread(to);
-      setDraft('');
+      const went = await sendTyped(words, {
+        commands: usable(commands, settings.commandsOff),
+        ask: askFirst,
+        chat: (said) => say(said, (to) => answers.send(to, said, how())),
+        run: (command, said) => say(said, (to) => runCommand(command, said, { thread: to, daemon: '', gateway, runs })),
+      });
+      if (went) sent();
     } catch {
       Alert.alert('Not sent', "This iPhone couldn't keep your message. Check that it has room left.");
+    } finally {
+      sending.current = false;
     }
   };
 
@@ -76,7 +97,7 @@ export function Chat({ gateway, settings, up }: { gateway: Gateway, settings: Se
 
   const remove = (id: number) => {
     answers.stop(id);
-    chats.deleteThread(id);
+    runs.forget(id);
     if (id === thread) setThread(null);
     setDeletes((n) => n + 1);
   };
@@ -109,18 +130,9 @@ export function Chat({ gateway, settings, up }: { gateway: Gateway, settings: Se
         </Pressable>
       )}
 
-      <Messages key={thread ?? 'new'} thread={thread} rounds={rounds} onRetry={() => { if (thread !== null) answers.retry(thread, how()); }} />
+      <Messages key={thread ?? 'new'} thread={thread} rounds={rounds + ranRounds} onRetry={() => { if (thread !== null) answers.retry(thread, how()); }} />
 
-      <View style={styles.foot}>
-        <TextInput
-          style={[styles.input, !draft && { height: Math.ceil(22 * fontScale) + 18 }]} // emptied, iOS leaves it as tall as it was
-          accessibilityLabel="Message" placeholder="Message" placeholderTextColor={colour.faint}
-          value={draft} onChangeText={setDraft} multiline
-        />
-        {answering
-          ? <Round label="Stop" mark={'■'} onPress={() => answers.stop(thread)} />
-          : <Round label="Send" mark={'↑'} off={!draft.trim()} onPress={send} />}
-      </View>
+      <Composer answering={answering} onSend={send} onStop={() => { if (thread !== null) answers.stop(thread); }} />
 
       <ThreadsSheet up={sheet === 'threads'} threads={threads} here={thread} onOpen={open} onDelete={remove} onClose={() => setSheet(null)} />
       <ModelSheet
@@ -129,6 +141,25 @@ export function Chat({ gateway, settings, up }: { gateway: Gateway, settings: Se
       />
     </KeyboardAvoidingView>
   );
+}
+
+const askFirst = (command: Command, said: string): Promise<Choice> => new Promise((tell) => {
+  const letters = Array.from(said);
+  Alert.alert('Run a command?', `“${letters.slice(0, 160).join('')}${letters.length > 160 ? '…' : ''}”`, [
+    { text: `Run ${command.name}`, onPress: () => tell('run') },
+    { text: 'Just chat', onPress: () => tell('chat') },
+    { text: 'Cancel', style: 'cancel', onPress: () => tell('cancel') },
+  ]);
+});
+
+/** Whether the app is on the screen. */
+function useAwake(): boolean {
+  const [awake, setAwake] = useState(true);
+  useEffect(() => {
+    const change = AppState.addEventListener('change', (state) => { if (state !== 'inactive') setAwake(state === 'active'); });
+    return () => change.remove();
+  }, []);
+  return awake;
 }
 
 /** The Tiiny's models: looked for on coming to this tab (another may have loaded one), on coming back to the app, and when asked. `models` is null until once found. */
@@ -166,9 +197,10 @@ function Messages({ thread, rounds, onRetry }: { thread: number | null, rounds: 
   }, []);
 
   const all = useMemo(() => (thread === null ? [] : chats.messages(thread)), [thread, rounds]);
+  const ran = useMemo(() => new Map(thread === null ? [] : chats.runs(thread).map((r) => [r.message, r])), [thread, rounds]);
   const live = thread === null ? null : answers.live(thread);
   const last = all.at(-1);
-  const newest = all.findLast((m) => m.role === 'user')?.id;
+  const newest = all.findLast((m) => m.role === 'user' || m.role === 'asked')?.id;
   useEffect(() => { follow.begin(); }, [newest]); // something was said: go to it
 
   return (
@@ -176,7 +208,8 @@ function Messages({ thread, rounds, onRetry }: { thread: number | null, rounds: 
       {!all.length && <Small>Say something to your Tiiny.</Small>}
       {all.length > most && <View style={styles.earlier}><Action label="Show earlier messages" onPress={() => { follow.end(); setMost(most + AT_ONCE); }} /></View>}
       {all.slice(-most).map((m) => {
-        if (m.role === 'user') return <Said key={m.id} text={m.text} />;
+        if (m.role === 'user' || m.role === 'asked') return <Said key={m.id} text={m.text} />;
+        if (m.role === 'ran') return <Ran key={m.id} text={m.text} run={ran.get(m.id)!} />;
         if (m.id === live?.id) return <Arriving key={m.id} thread={m.thread} />;
         return (
           <Answer
@@ -221,17 +254,6 @@ function useFollow(list: React.RefObject<ScrollView | null>) {
   return follow;
 }
 
-function Round({ label, mark, off, onPress }: { label: string, mark: string, off?: boolean, onPress: () => void }) {
-  return (
-    <Pressable
-      accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !!off }} disabled={off} onPress={onPress} hitSlop={6}
-      style={({ pressed }) => [styles.round, (pressed || off) && styles.faded]}
-    >
-      <Text style={styles.mark} allowFontScaling={false}>{mark}</Text>
-    </Pressable>
-  );
-}
-
 const styles = StyleSheet.create({
   all: { flex: 1 },
   head: {
@@ -245,12 +267,4 @@ const styles = StyleSheet.create({
   missingText: { fontSize: 15, lineHeight: 20, color: colour.text },
   earlier: { alignItems: 'center' },
   inside: { padding: 16, gap: 18 },
-  foot: {
-    flexDirection: 'row', alignItems: 'flex-end', gap: 10, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: colour.page,
-    borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colour.line,
-  },
-  input: { flex: 1, maxHeight: 130, backgroundColor: colour.card, color: colour.text, fontSize: 17, borderRadius: 20, paddingHorizontal: 14, paddingTop: 9, paddingBottom: 9 },
-  round: { width: 36, height: 36, borderRadius: 18, marginBottom: 2, alignItems: 'center', justifyContent: 'center', backgroundColor: colour.tint },
-  faded: { opacity: 0.4 },
-  mark: { fontSize: 18, fontWeight: '700', color: colour.onTint },
 });

@@ -46,3 +46,6 @@ xcrun simctl launch SIMULATOR-ID com.codemusic.tiinydaemons
   Intelligence. A simulator has it if the Mac does, a few minutes after its first start; until then home's own error is shown.
 - This phone's key to the gateway is in the keychain only (`src/store/key.ts`). Everything else is in SQLite on the phone.
 - Plain http works for home addresses only: `src/net/address.ts` says which, and app.json tells iOS the same.
+- Commands (`src/commands`): only what a person types, and presses Send on, may start one. `run.ts` says how that is kept so, and how to
+  add a command built into the app.
+- `expo-asset` is listed only to keep it at Expo's own version: left to itself, npm fetches a newer one for `expo-audio`, which won't build.

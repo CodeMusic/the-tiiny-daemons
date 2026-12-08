@@ -1,0 +1,54 @@
+// The box a person types in. What is in it is nobody else's to set, so what it sends is always what a person typed: `Typed`, which is
+// what a command needs (commands/run.ts). Keep it so: nothing may put words here. All words DRAFT.
+import { useState } from 'react';
+import { Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+
+import type { Typed } from '../commands/run';
+import { colour } from '../theme/theme';
+
+type Props = {
+  answering: boolean;
+  /** Send was pressed. The words stay in the box until `sent` is called. */
+  onSend: (words: Typed, sent: () => void) => void;
+  onStop: () => void;
+};
+
+export function Composer({ answering, onSend, onStop }: Props) {
+  const [draft, setDraft] = useState('');
+  const { fontScale } = useWindowDimensions();
+  const words = draft.trim() as Typed;
+  return (
+    <View style={styles.foot}>
+      <TextInput
+        style={[styles.input, !draft && { height: Math.ceil(22 * fontScale) + 18 }]} // emptied, iOS leaves it as tall as it was
+        accessibilityLabel="Message" placeholder="Message" placeholderTextColor={colour.faint}
+        value={draft} onChangeText={setDraft} multiline
+      />
+      {answering
+        ? <Round label="Stop" mark={'■'} onPress={onStop} />
+        : <Round label="Send" mark={'↑'} off={!words} onPress={() => onSend(words, () => setDraft(''))} />}
+    </View>
+  );
+}
+
+function Round({ label, mark, off, onPress }: { label: string, mark: string, off?: boolean, onPress: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !!off }} disabled={off} onPress={onPress} hitSlop={6}
+      style={({ pressed }) => [styles.round, (pressed || off) && styles.faded]}
+    >
+      <Text style={styles.mark} allowFontScaling={false}>{mark}</Text>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  foot: {
+    flexDirection: 'row', alignItems: 'flex-end', gap: 10, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: colour.page,
+    borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colour.line,
+  },
+  input: { flex: 1, maxHeight: 130, backgroundColor: colour.card, color: colour.text, fontSize: 17, borderRadius: 20, paddingHorizontal: 14, paddingTop: 9, paddingBottom: 9 },
+  round: { width: 36, height: 36, borderRadius: 18, marginBottom: 2, alignItems: 'center', justifyContent: 'center', backgroundColor: colour.tint },
+  faded: { opacity: 0.4 },
+  mark: { fontSize: 18, fontWeight: '700', color: colour.onTint },
+});

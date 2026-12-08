@@ -275,6 +275,39 @@ describe('Gateway', () => {
     const g = new Gateway(url, 'k');
     expect((await g.startSong({ lyrics: 'la', seconds: 30 }, { allow: 'home' })).id).toBe('j1');
     expect(seen[0].headers['x-allow']).toBe('home');
-    expect((await g.song('j1')).state).toBe('making');
+    expect((await g.job('j1')).state).toBe('making');
+  });
+});
+
+describe('commands', () => {
+  const COMMAND = { id: 'm1', name: 'Movie', match: 'any', rules: [{ test: 'starts', words: 'movie night' }], confirm: false };
+
+  it('are those the gateway lists, less any this app does not understand', async () => {
+    const odd = [{ ...COMMAND, match: 'most' }, { ...COMMAND, rules: [{ test: 'rhymes', words: 'x' }] }, { ...COMMAND, rules: 'x' }, { ...COMMAND, name: 5 }, { ...COMMAND, rules: [null] }, null];
+    replies['GET /commands'] = json(200, { commands: [COMMAND, ...odd] });
+    expect(await new Gateway(url, 'k').commands()).toEqual([COMMAND]);
+  });
+
+  it('ask first unless they plainly say not to', async () => {
+    replies['GET /commands'] = json(200, { commands: [true, undefined, 0, 'no'].map((confirm) => ({ ...COMMAND, confirm })) });
+    expect((await new Gateway(url, 'k').commands()).map((c) => c.confirm)).toEqual([true, true, true, true]);
+  });
+
+  it('are none on a gateway too old to have them; any other trouble is trouble', async () => {
+    expect(await new Gateway(url, 'k').commands()).toEqual([]);
+    replies['GET /commands'] = json(503, { error: "the home computer can't read its commands" });
+    expect((await failure(new Gateway(url, 'k').commands())).status).toBe(503);
+  });
+
+  it('are asked for with the words, and what one made is fetched with the key', async () => {
+    const g = new Gateway(url, 'a-key');
+    replies['POST /commands/m1/run'] = json(202, { id: 'j1', state: 'making' });
+    expect((await g.startCommand('m1', 'movie night', 'Pip')).id).toBe('j1');
+    expect(JSON.parse(seen[0].body)).toEqual({ text: 'movie night', daemon: 'Pip' });
+    replies['GET /jobs/j1/file'] = (res) => { res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': '3' }).end('abc'); };
+    const { body, length, type } = await g.jobFile('j1');
+    expect([await new Response(body).text(), length, type]).toEqual(['abc', 3, 'image/png']);
+    expect(seen[1]).toMatchObject({ method: 'GET', body: '', headers: { authorization: 'Bearer a-key' } });
+    expect((await failure(g.jobFile('j2'))).status).toBe(404);
   });
 });

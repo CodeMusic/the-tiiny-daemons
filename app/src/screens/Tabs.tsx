@@ -9,6 +9,7 @@ import { colour } from '../theme/theme';
 import { Chat } from './Chat';
 import { SettingsTab } from './Settings';
 import { Tiiny } from './Tiiny';
+import { useCommands } from './useCommands';
 import { useHome } from './useHome';
 
 import '../tiiny/awake';
@@ -23,13 +24,14 @@ export function Tabs({ gateway, settings, onChange, onPairAgain }: Props) {
   const { bottom } = useSafeAreaInsets();
 
   const home = useHome(gateway, tab);
+  const commands = useCommands(gateway, home.status);
   const kind = home.status?.kind ?? settings.kind;
   useEffect(() => { if (kind !== settings.kind) onChange({ kind }); }, [kind]);
 
   const panes: Record<Tab, React.ReactNode> = {
-    CHAT: <Chat gateway={gateway} settings={settings} up={tab === 'CHAT'} />,
+    CHAT: <Chat gateway={gateway} settings={settings} commands={home.reach === 'away' ? null : commands} up={tab === 'CHAT'} />,
     TIINY: <Tiiny gateway={gateway} owner={kind === 'owner'} up={tab === 'TIINY'} />,
-    SETTINGS: <SettingsTab gateway={gateway} settings={settings} home={home} up={tab === 'SETTINGS'} onChange={onChange} onPairAgain={onPairAgain} />,
+    SETTINGS: <SettingsTab gateway={gateway} settings={settings} home={home} commands={commands} up={tab === 'SETTINGS'} onChange={onChange} onPairAgain={onPairAgain} />,
   };
   const go = (to: Tab) => {
     Keyboard.dismiss();

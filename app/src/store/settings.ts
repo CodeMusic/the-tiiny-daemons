@@ -11,6 +11,8 @@ export type Settings = {
   profile: { name: string, picture: string, about: string };
   away: { home: boolean, world: boolean, phone: boolean };
   mind: MindConfig;
+  /** The ids of the commands that are off for this phone. */
+  commandsOff: string[];
 };
 
 /** Some of them anew; or a function, given those kept now, that says which. */
@@ -30,6 +32,7 @@ export const defaultSettings = (): Settings => ({
   profile: { name: '', picture: '', about: '' },
   away: { home: true, world: false, phone: true },
   mind: { ...DEFAULT_MIND },
+  commandsOff: [],
 });
 
 export function loadSettings(keep: Keep): Settings {
@@ -49,8 +52,9 @@ export function saveSettings(keep: Keep, settings: Settings): void {
 /** Only what a Settings holds, each part of the right kind or its default: an older build's, or a damaged one, still opens. */
 function known(found: unknown): Settings {
   const out = like(defaultSettings(), found);
-  const kind = (found as Partial<Settings> | null)?.kind;
+  const { kind, commandsOff } = (found ?? {}) as Partial<Settings>;
   out.kind = kind === 'owner' || kind === 'chat' ? kind : null;
+  out.commandsOff = Array.isArray(commandsOff) ? commandsOff.filter((id) => typeof id === 'string') : [];
   return out;
 }
 

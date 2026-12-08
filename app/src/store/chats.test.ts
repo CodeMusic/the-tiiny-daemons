@@ -83,3 +83,14 @@ describe('messages', () => {
     expect(new Chats(sql).messages(a)).toHaveLength(2);
   });
 });
+
+describe('a database an earlier build made', () => {
+  it('gains the commands, and loses nothing', () => {
+    const a = begun('a');
+    sql.exec('DROP TABLE runs; PRAGMA user_version = 1');
+    chats = new Chats(sql);
+    chats.saveRun(chats.beginRun(a, 'movie night', 'Movie'), { state: 'done', text: 'Dim.' });
+    expect(chats.messages(a).map((m) => [m.role, m.text])).toEqual([['user', 'a'], ['assistant', ''], ['asked', 'movie night'], ['ran', 'Dim.']]);
+    expect(chats.runs(a)).toMatchObject([{ name: 'Movie', state: 'done', job: '' }]);
+  });
+});

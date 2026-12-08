@@ -16,6 +16,7 @@ describe('settings', () => {
       instructions: '', profile: { name: '', picture: '', about: '' },
       away: { home: true, world: false, phone: true },
       mind: { strength: 1, returnHours: 4, ruminate: true, maxRounds: 3, drift: true, driftHours: 6, driftMost: 4 },
+      commandsOff: [],
     });
   });
 
@@ -25,6 +26,7 @@ describe('settings', () => {
     s.kind = 'chat';
     s.daemons = true;
     s.away.world = true;
+    s.commandsOff = ['m1', 'phone:song'];
     saveSettings(keep, s);
     expect(loadSettings(keep)).toEqual(s);
   });
@@ -38,7 +40,7 @@ describe('settings', () => {
   });
 
   it('damaged, they start again rather than stop the app', () => {
-    for (const bad of ['{', 'null', '[]', '7', '{"away":null,"url":5,"kind":"king","mind":{"strength":"x"}}']) {
+    for (const bad of ['{', 'null', '[]', '7', '{"away":null,"url":5,"kind":"king","mind":{"strength":"x"},"commandsOff":{"0":"a"}}', '{"commandsOff":[5,null]}']) {
       kept.set('settings', bad);
       expect(loadSettings(keep), bad).toEqual(defaultSettings());
     }

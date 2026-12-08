@@ -69,7 +69,7 @@ function Thinking({ text, going }: { text: string, going: boolean }) {
   );
 }
 
-function Copy({ text }: { text: string }) {
+export function Copy({ text }: { text: string }) {
   const [done, setDone] = useState(false);
   useEffect(() => {
     if (!done) return;

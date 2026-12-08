@@ -5,7 +5,8 @@ import { Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } fro
 import app from '../../app.json';
 import phoneMind from '../../modules/phone-mind';
 import { nameOf } from '../chat/turns';
-import type { Gateway, Model } from '../net/gateway';
+import { PHONE_COMMANDS } from '../commands/run';
+import type { Gateway, HomeCommand, Model } from '../net/gateway';
 import type { Change, Settings } from '../store/settings';
 import { listOf } from '../tiiny/list';
 import { choices, stateOf, suggested, type Job } from '../tiiny/models';
@@ -30,9 +31,9 @@ const JOBS: [Job, string, string][] = [
   ['music', 'Music', 'For songs.'],
 ];
 
-type Props = { gateway: Gateway, settings: Settings, home: Home, up: boolean, onChange: (change: Change) => void, onPairAgain: () => void };
+type Props = { gateway: Gateway, settings: Settings, home: Home, commands: HomeCommand[] | null, up: boolean, onChange: (change: Change) => void, onPairAgain: () => void };
 
-export function SettingsTab({ gateway, settings, home, up, onChange, onPairAgain }: Props) {
+export function SettingsTab({ gateway, settings, home, commands, up, onChange, onPairAgain }: Props) {
   const [sheet, setSheet] = useState<'profile' | Job | null>(null);
   const models = useModelsOnce(gateway, up);
   const { away, profile } = settings;
@@ -79,7 +80,9 @@ export function SettingsTab({ gateway, settings, home, up, onChange, onPairAgain
 
       <Away away={away} home={home} onChange={onChange} />
 
-      {/* Commands and Experiments go here. */}
+      <Commands home={commands} off={settings.commandsOff} onChange={onChange} />
+
+      {/* Experiments go here. */}
 
       <Section title="DAEMONS mode" note="Conversations in both modes are kept, whichever is on.">
         <SwitchLine first name="DAEMONS mode" note="A daemon from the game answers you." on={settings.daemons} onChange={(daemons) => onChange({ daemons })} />
@@ -136,6 +139,23 @@ function Away({ away, home, onChange }: { away: Settings['away'], home: Home, on
       <SwitchLine first name="Other minds at home" note={who(false)} on={away.home} onChange={(on) => set(on ? { home: true } : { home: false, world: false })} />
       <SwitchLine name="Minds that leave home" note={`Your words go out over the internet, to somebody else's computers. ${who(true)}`.trim()} on={away.world} onChange={setWorld} />
       <SwitchLine name="This iPhone" note={able ? "Apple's AI, on the phone itself. Nothing is sent." : "This iPhone's own AI can't be used now."} on={away.phone} onChange={(phone) => set({ phone })} />
+    </Section>
+  );
+}
+
+function Commands({ home, off, onChange }: { home: HomeCommand[] | null, off: string[], onChange: Props['onChange'] }) {
+  const all = [...(home ?? []), ...PHONE_COMMANDS];
+  const set = (id: string, on: boolean) => onChange(({ commandsOff }) => ({ commandsOff: [...commandsOff.filter((o) => o !== id), ...(on ? [] : [id])] }));
+  return (
+    <Section
+      title="Commands"
+      note="When a message you send fits one of these, your home computer does something. They are made there, on its own page; here you can turn them off for this phone. The AI you chat with isn't told what you ask of them, or what comes back."
+    >
+      {all.map((c, i) => (
+        <SwitchLine key={c.id} first={!i} name={c.name} note={c.confirm ? 'Asks first' : 'Runs without asking'} on={!off.includes(c.id)} onChange={(on) => set(c.id, on)} />
+      ))}
+      {!home && <Line first={!all.length} name="Your home computer hasn't been asked yet" />}
+      {home && !all.length && <Line first name="No commands yet" />}
     </Section>
   );
 }

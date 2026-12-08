@@ -1,7 +1,5 @@
 # Commands
 
-**DRAFT: the gateway's half is built; the app's half is not yet, so the parts about the phone come from the design.**
-
 A command is two things: **When** you type certain words on your phone, **Do** something on your home computer. For
 example, when a message starts with *movie night*, run a script that dims the lights.
 
@@ -92,9 +90,19 @@ print("Finding " + message["rest"])     # what it prints is the reply on the pho
 - It sees only a few of your computer's environment settings. If the gateway starts at login, programs you installed
   yourself may need their full path.
 
+## On the phone
+
+When a message you send fits a command, the app asks: **Run** it, **Just chat** (send it to your Tiiny as usual), or
+**Cancel**. If you turned *The phone asks first* off, it runs at once. What comes back is shown in the conversation; if you
+close the app meanwhile, it is there when you return (your home computer keeps it for six hours).
+
+**Settings > Commands** lists them, and can turn any of them off for that phone. A command you have just made is there when
+you next open the app. If the phone can't reach your home computer, its commands don't work, and the message is chatted.
+
 ## What keeps it safe
 
 - Only words a person types can set off a command, never words an AI wrote.
+- What you ask of a command, and what comes back, is not told to the AI you chat with.
 - A phone can ask for a command only if you let that kind of phone use it, and only with a message that fits.
 - The page answers only this computer, and only the browser tab that `settings` opened. Other websites can't use it.
 - If the file your commands are kept in is ever damaged, none run. The page says so, and the file is left alone.

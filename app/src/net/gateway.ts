@@ -1,5 +1,6 @@
 // Everything the app asks of the gateway at home (gateway/tiinygate/routes.py is the whole list).
 // On the phone, the global fetch is Expo's own, which hands over a body as it arrives. A key is only ever a request header.
+import type { Rule, When } from '../commands/match';
 
 export type PhoneKind = 'owner' | 'chat';
 export type Allow = 'tiiny' | 'home' | 'world';
@@ -33,11 +34,13 @@ export type Job = {
   id: string, kind: string, state: 'queued' | 'making' | 'done' | 'failed', progress: number | null,
   by: string | null, text: string | null, mime: string | null, error: string | null,
 };
+/** A command of the owner's, made on the home computer. What it does is known only there. */
+export type HomeCommand = When & { id: string, name: string, confirm: boolean };
 
 /** How one thing is asked: how far it may go, how hard it is, and how to stop it. */
 export type Ask = { allow?: Allow, task?: Task, signal?: AbortSignal };
-/** An answer still arriving. `mind` is who gives it ("tiiny", or a home mind's name); `type` is its content type. */
-export type Arriving = { mind: string | null, type: string, body: ReadableStream<Uint8Array> };
+/** An answer still arriving. `mind` is who gives it ("tiiny", or a home mind's name); `type` is its content type; `length` is how many bytes, if that is said. */
+export type Arriving = { mind: string | null, type: string, length: number | null, body: ReadableStream<Uint8Array> };
 
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 export type Options = { fetch?: Fetch, timeoutMs?: number, onRevoked?: () => void };
@@ -161,11 +164,11 @@ export class Gateway {
 
   /** A chat, always streamed: `body` is server-sent events, for sse.ts. It may be a long while beginning; `signal` stops it. */
   async chat(request: ChatRequest, ask: Ask = {}): Promise<Arriving> {
-    return this.#arriving('/v1/chat/completions', { ...request, stream: true }, ask);
+    return this.#arriving('/v1/chat/completions', post({ ...request, stream: true }), ask);
   }
 
   async speech(request: SpeechRequest, ask: Ask = {}): Promise<Arriving> {
-    return this.#arriving('/v1/audio/speech', request, ask);
+    return this.#arriving('/v1/audio/speech', post(request), ask);
   }
 
   async startSong(request: SongRequest, ask: Ask = {}): Promise<Job> {
@@ -173,8 +176,30 @@ export class Gateway {
     return need<Job>(object(await this.#json('/jobs/song', { ...init, headers: { ...init.headers, ...asking(ask) } })));
   }
 
-  async song(id: string): Promise<Job> {
+  /** The commands this phone may use, in the owner's order. A gateway too old to have any has none. */
+  async commands(): Promise<HomeCommand[]> {
+    try {
+      return rows<HomeCommand>(object(await this.#json('/commands', {}, QUICK_MS))?.commands, 'id').filter(isCommand).map(
+        ({ id, name, match, rules, confirm }) => ({ id, name, match, rules, confirm: confirm !== false }),
+      );
+    } catch (e) {
+      if (e instanceof GatewayError && e.status === 404) return [];
+      throw e;
+    }
+  }
+
+  /** `text` is what a person typed, whole: the gateway checks for itself that it fits. */
+  async startCommand(id: string, text: string, daemon: string): Promise<Job> {
+    return need<Job>(object(await this.#json(`/commands/${encodeURIComponent(id)}/run`, post({ text, daemon }), QUICK_MS)));
+  }
+
+  async job(id: string): Promise<Job> {
     return need<Job>(object(await this.#json('/jobs/' + encodeURIComponent(id), {}, QUICK_MS)));
+  }
+
+  /** What a finished job made. */
+  async jobFile(id: string, signal?: AbortSignal): Promise<Arriving> {
+    return this.#arriving(`/jobs/${encodeURIComponent(id)}/file`, {}, { signal });
   }
 
   #with(init: Init): Init {
@@ -188,8 +213,7 @@ export class Gateway {
     return got.json;
   }
 
-  async #arriving(path: string, body: object, ask: Ask): Promise<Arriving> {
-    const init = post(body);
+  async #arriving(path: string, init: Init, ask: Ask): Promise<Arriving> {
     const sent = this.#with({ ...init, headers: { ...init.headers, ...asking(ask) } });
     const res = await doFetch(this.#options)(this.url + path, { ...sent, ...ALWAYS, signal: ask.signal }).catch(unreachable);
     if (res.status !== 200) {
@@ -197,7 +221,8 @@ export class Gateway {
       throw this.#refused(res.status, parsed(text));
     }
     if (!res.body) unreadable();
-    return { mind: res.headers.get('X-Mind'), type: res.headers.get('Content-Type') ?? '', body: res.body };
+    const length = Number(res.headers.get('Content-Length') || NaN);
+    return { mind: res.headers.get('X-Mind'), type: res.headers.get('Content-Type') ?? '', length: Number.isFinite(length) ? length : null, body: res.body };
   }
 
   #refused(status: number, reply: unknown): GatewayError {
@@ -268,6 +293,13 @@ function rows<T>(v: unknown, id: string): T[] {
   if (!Array.isArray(v)) unreadable();
   return v.filter((r) => typeof object(r)?.[id] === 'string');
 }
+
+const TESTS: Rule['test'][] = ['starts', 'contains', 'ends', 'is'];
+
+/** Whether it is one this app understands: a newer gateway may have other kinds, which then never fit. */
+const isCommand = ({ name, match, rules }: Partial<HomeCommand>): boolean =>
+  typeof name === 'string' && (match === 'any' || match === 'all') && Array.isArray(rules)
+  && rules.every((r) => typeof object(r)?.words === 'string' && TESTS.includes(r.test));
 
 function need<T>(v: object | null): T {
   return (v ?? unreadable()) as T;

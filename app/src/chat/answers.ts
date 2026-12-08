@@ -2,7 +2,7 @@
 // closed) leaves what came, once. Not part of any screen: an answer goes on while another is looked at.
 import { NO_WORDS, whatWentWrong, type AskMind, type Heard, type Turn } from '../minds/ask';
 import { CutOff } from '../net/sse';
-import type { Chats } from '../store/chats';
+import type { Chats, Message } from '../store/chats';
 import { toSend } from './turns';
 
 /** Who to ask, and how. */
@@ -101,7 +101,7 @@ export class Answers {
     let why: string | null = null;
     let messages: Turn[] | null = null;
     try {
-      messages = toSend(this.#chats.messages(thread).filter((m) => m.id < id));
+      messages = toSend(this.#chats.messages(thread).filter((m): m is Message & Pick<Turn, 'role'> => m.id < id && (m.role === 'user' || m.role === 'assistant')));
       const question = { system, shortSystem, messages, model, task: thinking ? 'think' as const : 'quick' as const, thinking };
       const { text, by } = await Promise.race([ask(question, heard, going.stop.signal), stopped]);
       going.live = { ...going.live, text: text.trim() ? text : going.live.text, by };

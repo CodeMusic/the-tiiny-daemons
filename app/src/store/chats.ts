@@ -4,7 +4,11 @@ export type Mode = 'regular' | 'daemons';
 export type Thread = { id: number, mode: Mode, daemon: string, title: string, model: string };
 /** An answer is partial from the moment it is asked for until all of it has come, so one cut off by anything is still partial. */
 export type State = 'whole' | 'partial';
-export type Message = { id: number, thread: number, role: 'user' | 'assistant', text: string, thinking: string, by: string, state: State, at: number };
+/** 'asked' is words that ran a command, and 'ran' what came of it. Neither is the model's business: they are not 'user' and 'assistant'. */
+export type Role = 'user' | 'assistant' | 'asked' | 'ran';
+export type Message = { id: number, thread: number, role: Role, text: string, thinking: string, by: string, state: State, at: number };
+/** A command's part of its 'ran' message. `job` is its id at the gateway; `file` is what it sent, kept here; `why` is what went wrong. */
+export type Run = { message: number, name: string, job: string, state: 'starting' | 'going' | 'done' | 'failed', mime: string, file: string, why: string };
 
 export type Sql = {
   exec(query: string): void;
@@ -20,7 +24,9 @@ const TABLES = `
     id INTEGER PRIMARY KEY AUTOINCREMENT, thread INTEGER NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL,
     thinking TEXT NOT NULL, "by" TEXT NOT NULL, state TEXT NOT NULL, at INTEGER NOT NULL);
   CREATE INDEX IF NOT EXISTS messages_of ON messages (thread, id);
-  PRAGMA user_version = 1;
+  CREATE TABLE IF NOT EXISTS runs (
+    message INTEGER PRIMARY KEY, name TEXT NOT NULL, job TEXT NOT NULL, state TEXT NOT NULL, mime TEXT NOT NULL, file TEXT NOT NULL, why TEXT NOT NULL);
+  PRAGMA user_version = 2;
 `;
 
 export class Chats {
@@ -56,6 +62,7 @@ export class Chats {
 
   deleteThread(id: number): void {
     this.#together(() => {
+      this.#sql.run('DELETE FROM runs WHERE message IN (SELECT id FROM messages WHERE thread = ?)', id);
       this.#sql.run('DELETE FROM messages WHERE thread = ?', id);
       this.#sql.run('DELETE FROM threads WHERE id = ?', id);
     });
@@ -74,9 +81,7 @@ export class Chats {
 
   /** Nothing, if it has been deleted. */
   saveMessage(id: number, part: Partial<Pick<Message, 'text' | 'thinking' | 'by' | 'state'>>): void {
-    const names = (['text', 'thinking', 'by', 'state'] as const).filter((n) => part[n] !== undefined);
-    if (!names.length) return;
-    this.#sql.run(`UPDATE messages SET ${names.map((n) => `"${n}" = ?`).join(', ')} WHERE id = ?`, ...names.map((n) => part[n]!), id);
+    this.#update('messages', 'id', id, part);
   }
 
   /** What was said, and a place for its answer, both or neither. The answer's id. */
@@ -85,6 +90,43 @@ export class Chats {
       this.addMessage(thread, { role: 'user', text: words, by: '', state: 'whole' });
       return this.addMessage(thread, { role: 'assistant', text: '', by: '', state: 'partial' });
     });
+  }
+
+  /** What was typed, and a place for what comes of the command it ran, both or neither. The place's id. */
+  beginRun(thread: number, words: string, name: string): number {
+    return this.#together(() => {
+      this.addMessage(thread, { role: 'asked', text: words, by: '', state: 'whole' });
+      const id = this.addMessage(thread, { role: 'ran', text: '', by: '', state: 'whole' });
+      this.#sql.run("INSERT INTO runs (message, name, job, state, mime, file, why) VALUES (?, ?, '', 'starting', '', '', '')", id, name);
+      return id;
+    });
+  }
+
+  run(message: number): Run | null {
+    return this.#sql.all<Run>('SELECT * FROM runs WHERE message = ?', message)[0] ?? null;
+  }
+
+  runs(thread: number): Run[] {
+    return this.#sql.all<Run>('SELECT r.* FROM runs r JOIN messages m ON m.id = r.message WHERE m.thread = ? ORDER BY m.id', thread);
+  }
+
+  /** Every file that a command sent, in any conversation. */
+  runFiles(): string[] {
+    return this.#sql.all<{ file: string }>("SELECT file FROM runs WHERE file <> ''").map((r) => r.file);
+  }
+
+  /** Nothing, if it has been deleted. */
+  saveRun(message: number, { text, ...part }: Partial<Omit<Run, 'message' | 'name'>> & { text?: string }): void {
+    this.#together(() => {
+      if (text !== undefined) this.saveMessage(message, { text });
+      this.#update('runs', 'message', message, part);
+    });
+  }
+
+  // The names are our own, from the types above: never anybody's words.
+  #update(table: string, key: string, id: number, part: Record<string, string | undefined>): void {
+    const set = Object.entries(part).filter((e): e is [string, string] => e[1] !== undefined);
+    if (set.length) this.#sql.run(`UPDATE ${table} SET ${set.map(([n]) => `"${n}" = ?`).join(', ')} WHERE ${key} = ?`, ...set.map(([, v]) => v), id);
   }
 
   #together<T>(work: () => T): T {
