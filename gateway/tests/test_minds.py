@@ -580,6 +580,8 @@ class Status(harness.Home):
         self.assertIs(got["Voice"]["ok"], True)
         self.assertIs(got["Beta"]["leavesHome"], True)
         self.assertIs(got["Ace"]["music"], True)
+        self.assertIs(got["Ace"]["sings"], False)
+        self.assertIs(got["Voice"]["sings"], True)  # a singing door: a verse at a time, and the voice alone
         self.assertNotIn(ALPHA_KEY, body.decode())
 
     def test_a_mind_that_never_answers_cannot_hold_status_up(self):

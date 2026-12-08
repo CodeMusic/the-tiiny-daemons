@@ -300,7 +300,7 @@ class Handler(BaseHTTPRequestHandler):
         # ok for a mind: it answered a quick check just now, or answered a request lately. All checks at once, 3 s at most.
         tiiny, oks = srv.health.status(srv.config, tiiny_up)
         minds_out = [{"name": m.name, "ok": ok, "leavesHome": m.leaves_home, "think": bool(m.think),
-                      "speak": bool(m.speak), "music": m.kind in ("acestep", "singing")}
+                      "speak": bool(m.speak), "music": m.kind in ("acestep", "singing"), "sings": m.kind == "singing"}
                      for m, ok in zip(srv.config.minds, oks)]
         self._json(200, {"tiiny": tiiny, "kind": phone.kind, "minds": minds_out})
 

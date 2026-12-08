@@ -318,6 +318,39 @@ class Songs(harness.Home):
         job, got = self.finish(self.song(sing={"recipe": "r", "bpm": 90, "notes": [[60, 1]], "sung": [["la", 0]]}))
         self.assertEqual((got["state"], got["by"]), ("done", "tiiny"))
 
+    SING = {"recipe": "r", "bpm": 90, "notes": [[60, 1]], "sung": [["la", 0]]}
+
+    def test_an_acestep_mind_that_stumbles_for_a_moment_does_not_lose_the_song(self):
+        self.ace.polls_needed = 2
+        self.ace.stumbles = [("/query_result", 0), ("/query_result", 502), ("/query_result", 200), ("/v1/audio", 503)]
+        job, got = self.finish(self.song({"X-Allow": "world"}))
+        self.assertEqual((got["state"], got["by"]), ("done", "Ace"))
+        self.assertEqual(self.ace.stumbles, [])
+        self.assertEqual(len(self.ace.forms), 1)  # asked for once
+        self.assertEqual(self.ask("GET", "/jobs/%s/file" % job)[2], b"RIFF-ace-step-song")
+
+    def test_a_singing_door_that_stumbles_for_a_moment_does_not_lose_the_song(self):
+        self.voice.polls_needed = 2
+        self.voice.stumbles = [("/v1/sing/job", 0), ("/v1/sing/job", 500), ("/v1/sing/job", 200), ("/v1/sing/file", 0)]
+        job, got = self.finish(self.song(sing=self.SING))
+        self.assertEqual((got["state"], got["by"], got["text"]), ("done", "Voice", "voice"))
+        self.assertEqual(self.voice.stumbles, [])
+        self.assertTrue(self.voice.deleted)
+        self.assertEqual(len([r for r in self.voice.requests if r[1] == "/v1/sing/make"]), 1)
+
+    def test_a_mind_that_stays_away_is_given_up(self):
+        self.tiiny.music = b"RIFF-tiiny-song"
+        self.voice.stumbles = [("/v1/sing/job", 0)] * 500
+        job, got = self.finish(self.song(sing=self.SING))
+        self.assertEqual((got["state"], got["by"], got["text"]), ("done", "tiiny", "song"))
+        self.assertEqual(500 - len(self.voice.stumbles), songs.STUMBLES)
+
+    def test_a_mind_that_has_forgotten_the_song_is_given_up_at_once(self):
+        self.tiiny.music = b"RIFF-tiiny-song"
+        self.voice.stumbles = [("/v1/sing/job", 404)] * 2
+        job, got = self.finish(self.song(sing=self.SING))
+        self.assertEqual((got["by"], len(self.voice.stumbles)), ("tiiny", 1))
+
     def test_another_phone_cannot_see_a_song(self):
         self.tiiny.music = b"RIFF-tiiny-song"
         job, got = self.finish(self.song())

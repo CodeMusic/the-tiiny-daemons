@@ -8,7 +8,7 @@ import urllib.request
 import wave
 
 from tiinygate import standin
-from tiinygate.standin import VOICE, Shelf
+from tiinygate.standin import MUSIC, VOICE, Shelf
 
 
 class AsTheRealOneDoes(unittest.TestCase):
@@ -63,6 +63,18 @@ class AsTheRealOneDoes(unittest.TestCase):
             self.assertTrue(0 < loudest < 2000, loudest)  # it can be heard, and nobody is startled
         self.assertTrue(.3 < lasts[0] < lasts[1] < 10, lasts)
 
+    def test_a_song_needs_its_model_loaded_and_is_as_long_as_asked(self):
+        shelf = Shelf()
+        srv = self.start(shelf=shelf)
+        make = lambda: self.ask(srv, "/v1/music/generate/wav", {"model": MUSIC, "config": {"lyrics": "la", "seconds_total": 12}})
+        self.assertEqual(MUSIC, "ACE-Step/AceStep-XL-Turbo")
+        self.assertEqual(make()[0], 503)
+        shelf.here[MUSIC] = shelf.now() - 60
+        status, body = make()
+        self.assertEqual(status, 200)
+        with wave.open(io.BytesIO(body)) as w:
+            self.assertAlmostEqual(w.getnframes() / w.getframerate(), 12, places=1)
+
 
 class ShelfTests(unittest.TestCase):
     def setUp(self):
@@ -101,6 +113,15 @@ class ShelfTests(unittest.TestCase):
         self.assertEqual(self.shelf.do("start", "Pretend/Pictures")[0], 503)  # 47 + 7 + 40 + 23
         self.assertEqual(self.shelf.do("stop", "Pretend/Model-1")[0], 200)
         self.assertEqual(self.shelf.do("start", "Pretend/Pictures")[0], 200)
+
+    def test_the_music_model_the_app_looks_for_is_on_the_shelf(self):
+        row = self.row(MUSIC)
+        self.assertEqual((row["status"], row["npu_usage"], row["type"]), ("downloaded", 40, "Music Generation"))
+        self.assertFalse(self.shelf.plays(MUSIC))
+        self.assertEqual(self.shelf.do("start", MUSIC)[0], 200)
+        self.assertFalse(self.shelf.plays(MUSIC))  # loading
+        self.t = 4
+        self.assertTrue(self.shelf.plays(MUSIC))
 
     def test_the_npu_says_who_is_there_and_who_is_busy(self):
         got = self.shelf.npu({"Pretend/Model-1": 2})

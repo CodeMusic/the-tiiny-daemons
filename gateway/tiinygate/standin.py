@@ -15,6 +15,7 @@ from urllib.parse import unquote
 
 KEY = "standin-key-not-real"
 VOICE = "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"  # the one the app looks for
+MUSIC = "ACE-Step/AceStep-XL-Turbo"  # and for songs
 CONNECTOR_HOST = "connector.api.tiiny"
 
 MODEL = {"id": "Pretend/Model-1", "display_name": "Model-1", "type": "Image-Text-to-Text", "size": 1000,
@@ -40,6 +41,8 @@ class Shelf:
         add("Model-1", "Image-Text-to-Text", 17.4, 47, "35B")
         self.known[VOICE] = {"id": VOICE, "display_name": "Voice-Design", "type": "Text-to-Speech", "params": "1.7B",
                              "size": int(3.6e9), "npu_usage": 7}
+        self.known[MUSIC] = {"id": MUSIC, "display_name": "AceStep-XL-Turbo", "type": "Music Generation", "params": "",
+                             "size": int(11.2e9), "npu_usage": 40}
         add("Music", "Music Generation", 11.2, 40)
         add("Pictures", "Text-to-Image", 12.9, 23)
         add("Small-Chat", "Text Generation", 2.5, 9, "4B")
@@ -48,7 +51,7 @@ class Shelf:
                  "Text Embedding", "Text Reranking", "Text-to-Video", "Image-to-3D", "Image-to-Text", "Text Classification")
         for i in range(2, 100):
             add("Model-%d" % i, kinds[i % len(kinds)], 0.4 + i % 23, i % 60, "%dB" % (1 + i % 35))
-        self.here = {"Pretend/Model-1": self.now() - load_s, "Pretend/Music": None, "Pretend/Pictures": None}
+        self.here = {"Pretend/Model-1": self.now() - load_s, MUSIC: None, "Pretend/Music": None, "Pretend/Pictures": None}
 
     def _settle(self):
         for ident, began in list(self.coming.items()):
@@ -98,6 +101,9 @@ class Shelf:
     def speaks(self, ident):
         return any(m["id"] == ident and m["status"] == "running" and m["type"] == "Text-to-Speech" for m in self.models(False))
 
+    def plays(self, ident):
+        return any(m["id"] == ident and m["status"] == "running" and m["type"] == "Music Generation" for m in self.models(False))
+
     def npu(self, busy):
         with self.lock:
             share = sum(self.known[i]["npu_usage"] for i in self.running())
@@ -131,10 +137,10 @@ class Shelf:
             return 200, {"ok": True}
 
 
-def hum(words: str) -> bytes:
-    """A quiet WAV, two notes by turns, about as long as the words take to say."""
+def hum(words: str, seconds: Optional[float] = None) -> bytes:
+    """A quiet WAV, two notes by turns, about as long as the words take to say, or as long as asked."""
     rate, out = 16000, bytearray()
-    for i in range(int(rate * min(8, .4 + len(words) * .04))):
+    for i in range(int(rate * (seconds or min(8, .4 + len(words) * .04)))):
         swell = min(1, (i % 4000) / 400, (4000 - i % 4000) / 400)
         out += int(900 * swell * math.sin(i * 2 * math.pi * (220 if i // 4000 % 2 else 277) / rate)).to_bytes(2, "little", signed=True)
     with io.BytesIO() as held:
@@ -314,10 +320,13 @@ class _Handler(BaseHTTPRequestHandler):
                     with srv.lock:
                         srv.busy[ident] -= 1
             if path == "/v1/music/generate/wav":
-                if srv.music is None:
+                music = srv.music
+                if music is None and srv.shelf and srv.shelf.plays(json.loads(body).get("model")):
+                    music = hum("", json.loads(body)["config"]["seconds_total"])
+                if music is None:
                     return self._reply(503, {"error": {"message": "No suitable model is currently running.",
                                                        "type": "service_unavailable"}})
-                return self._reply(200, raw=srv.music, ctype="audio/wav")
+                return self._reply(200, raw=music, ctype="audio/wav")
             if path == "/v1/audio/speech":
                 return self._speech(body)
             if path.startswith("/api/v1/models/"):
@@ -415,6 +424,7 @@ class _Mini(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), _MiniHandler)
         self.key = key
         self.requests = []  # (method, path, headers lowercase, body)
+        self.stumbles = []  # (path prefix, code): answered once each, in order, instead; 0 hangs up
         self.lock = threading.Lock()
 
     def handle_error(self, request, client_address):
@@ -427,6 +437,12 @@ class _Mini(ThreadingHTTPServer):
     def stop(self) -> None:
         self.shutdown()
         self.server_close()
+
+    def stumble(self, path):
+        with self.lock:
+            if self.stumbles and path.startswith(self.stumbles[0][0]):
+                return self.stumbles.pop(0)[1]
+        return None
 
     def answer(self, method, path, headers, body):  # (code, content type, bytes)
         return 404, "application/json", b"{}"
@@ -445,7 +461,14 @@ class _MiniHandler(BaseHTTPRequestHandler):
         headers = {k.lower(): v for k, v in self.headers.items()}
         with srv.lock:
             srv.requests.append((self.command, self.path, headers, body))
-        if self.path != "/health" and headers.get("authorization") != "Bearer " + srv.key:
+        stumble = srv.stumble(self.path)
+        if stumble == 0:
+            self.connection.shutdown(socket.SHUT_RDWR)
+            self.close_connection = True
+            return
+        if stumble:
+            code, ctype, data = stumble, "text/html", b"<html>not now</html>"
+        elif self.path != "/health" and headers.get("authorization") != "Bearer " + srv.key:
             code, ctype, data = 401, "application/json", b'{"error":"bad key"}'
         else:
             code, ctype, data = srv.answer(self.command, self.path, headers, body)

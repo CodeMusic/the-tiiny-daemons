@@ -25,6 +25,7 @@ MIN_SECONDS, MAX_SECONDS, DEFAULT_SECONDS = 10, 300, 60
 MAX_SONG = 128 * 1024 * 1024
 MAX_WAIT_S = 20 * 60  # for a mind that works in the background
 POLL_S = 2.0
+STUMBLES = 10  # looks in a row that may come to nothing, at a song being made, before it is given up
 ONE_CALL_S = 30
 COVER_STRENGTH = "0.8"
 
@@ -69,16 +70,20 @@ class _Failed(Exception):
     """This target could not make the song; the next may."""
 
 
+class _Stumbled(_Failed):
+    """It may be all right in a moment: nothing answered, or not sensibly."""
+
+
 def _call(target: minds.Target, method: str, path: str, body: Optional[bytes] = None, *, timeout=ONE_CALL_S,
           content_type="application/json", limit=1 << 20) -> Tuple[int, str, bytes]:
     try:
         up = upstream.ask(target.url, target.key, method, path, body, timeout=timeout, content_type=content_type)
     except upstream.UpstreamError:
-        raise _Failed("unreachable")
+        raise _Stumbled("unreachable")
     try:
         return up.status, up.content_type, up.read_all(limit)
     except upstream.UpstreamError:
-        raise _Failed("broke")
+        raise _Stumbled("broke")
     finally:
         up.close()
 
@@ -87,7 +92,42 @@ def _json(raw: bytes):
     try:
         return json.loads(raw)
     except ValueError:
-        raise _Failed("unreadable")
+        raise _Stumbled("unreadable")
+
+
+def _fine(status: int) -> None:
+    if status >= 500 or status in (408, 425, 429):
+        raise _Stumbled("not now")
+    if status != 200:
+        raise _Failed("refused")
+
+
+def _follow(look):
+    """What look() comes back with, looking again while that is None. A song that takes minutes is not lost to a bad moment."""
+    end, stumbles = time.monotonic() + MAX_WAIT_S, 0
+    while time.monotonic() < end:
+        try:
+            got = look()
+            stumbles = 0
+        except _Stumbled:
+            got, stumbles = None, stumbles + 1
+            if stumbles >= STUMBLES:
+                raise
+        if got is not None:
+            return got
+        time.sleep(POLL_S)
+    raise _Failed("slow")
+
+
+def _fetch(target: minds.Target, path: str, timeout: int):
+    """(content type, bytes) of a song that is made."""
+    def look():
+        status, ctype, data = _call(target, "GET", path, timeout=timeout, limit=MAX_SONG)
+        _fine(status)
+        if not data:
+            raise _Stumbled("empty")
+        return ctype, data
+    return _follow(look)
 
 
 def _mime(ctype: str, fallback: str) -> str:
@@ -140,32 +180,27 @@ def _acestep(target: minds.Target, song: Song, report: Report) -> Tuple[bytes, s
         task = _json(raw)["data"]["task_id"]
     except (KeyError, TypeError):
         raise _Failed("unreadable")
-    end = time.monotonic() + MAX_WAIT_S
-    while time.monotonic() < end:
+
+    def look():
         status, _, raw = _call(target, "POST", _prefix(target) + "/query_result",
                                json.dumps({"task_id_list": [task]}).encode("utf-8"))
-        if status != 200:
-            raise _Failed("refused")
+        _fine(status)
         try:
             row = _json(raw)["data"][0]
             state = row["status"]
-        except (KeyError, IndexError, TypeError):
+            if state == 0:
+                return None
+            if state != 1:
+                raise _Failed("failed")
+            path = _json(row["result"].encode("utf-8"))[0]["file"]
+        except (KeyError, IndexError, TypeError, AttributeError):
+            raise _Stumbled("unreadable")
+        if not isinstance(path, str) or not path.startswith("/v1/audio"):
             raise _Failed("unreadable")
-        if state == 1:
-            try:
-                path = _json(row["result"].encode("utf-8"))[0]["file"]
-            except (KeyError, IndexError, TypeError, AttributeError):
-                raise _Failed("unreadable")
-            if not isinstance(path, str) or not path.startswith("/v1/audio"):
-                raise _Failed("unreadable")
-            status, ctype, data = _call(target, "GET", _prefix(target) + path, timeout=300, limit=MAX_SONG)
-            if status != 200 or not data:
-                raise _Failed("refused")
-            return data, _mime(ctype, "audio/wav"), "song"
-        if state != 0:
-            raise _Failed("failed")
-        time.sleep(POLL_S)
-    raise _Failed("slow")
+        return path
+
+    ctype, data = _fetch(target, _prefix(target) + _follow(look), 300)
+    return data, _mime(ctype, "audio/wav"), "song"
 
 
 # ---- the singing door (:4003 in the companion): the voice alone ----
@@ -180,26 +215,25 @@ def _singing(target: minds.Target, song: Song, report: Report) -> Tuple[bytes, s
             raise TypeError
     except (KeyError, TypeError):
         raise _Failed("unreadable")
-    end = time.monotonic() + MAX_WAIT_S
-    while time.monotonic() < end:
+
+    def look():
         status, _, raw = _call(target, "GET", "%s/job/%s" % (base, job))
-        if status != 200:
-            raise _Failed("refused")
+        _fine(status)
         row = _json(raw)
         state = row.get("state") if isinstance(row, dict) else None
-        if state == "done":
-            status, ctype, data = _call(target, "GET", "%s/file/%s.m4a" % (base, job), timeout=120, limit=MAX_SONG)
-            try:
-                _call(target, "DELETE", "%s/file/%s" % (base, job))  # nothing is kept there
-            except _Failed:
-                pass
-            if status != 200 or not data:
-                raise _Failed("refused")
-            return data, _mime(ctype, "audio/mp4"), "voice"
         if state == "failed":
             raise _Failed("failed")
-        time.sleep(POLL_S)
-    raise _Failed("slow")
+        return True if state == "done" else None
+
+    try:
+        _follow(look)
+        ctype, data = _fetch(target, "%s/file/%s.m4a" % (base, job), 120)
+    finally:
+        try:
+            _call(target, "DELETE", "%s/file/%s" % (base, job))  # nothing is kept there
+        except _Failed:
+            pass
+    return data, _mime(ctype, "audio/mp4"), "voice"
 
 
 _SUFFIX = {"audio/wav": ".wav", "audio/mpeg": ".mp3", "audio/flac": ".flac", "audio/ogg": ".ogg", "audio/mp4": ".m4a"}

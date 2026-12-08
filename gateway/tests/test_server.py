@@ -202,8 +202,8 @@ class Tiiny(Door):
         self.assertEqual(got["kind"], "owner")
         self.assertIs(got["tiiny"], True)
         self.assertEqual(got["minds"], [
-            {"name": "Home", "ok": False, "leavesHome": False, "think": True, "speak": False, "music": False},
-            {"name": "Song", "ok": False, "leavesHome": True, "think": False, "speak": False, "music": True}])  # nobody home at :9
+            {"name": "Home", "ok": False, "leavesHome": False, "think": True, "speak": False, "music": False, "sings": False},
+            {"name": "Song", "ok": False, "leavesHome": True, "think": False, "speak": False, "music": True, "sings": False}])  # nobody home at :9
         self.assertNotIn("mindkey", json.dumps(got))
 
     def test_status_when_tiiny_is_down(self):
