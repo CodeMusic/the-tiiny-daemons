@@ -63,7 +63,7 @@ class Upstream:
 
 
 def ask(base: str, key: str, method: str, path: str, body: Optional[bytes] = None,
-        timeout: float = 30, host: Optional[str] = None, content_type: str = "application/json") -> Upstream:
+        timeout: float = 30, host: Optional[str] = None, content_type: str = "application/json", opened=None) -> Upstream:
     """Send method path to the Tiiny at base with the Tiiny's key; the reply is read as it arrives (see Upstream)."""
     parts = urlsplit(base)
     cls = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
@@ -76,6 +76,8 @@ def ask(base: str, key: str, method: str, path: str, body: Optional[bytes] = Non
     try:
         conn.request(method, path, body=body, headers=headers)
         sock = conn.sock
+        if opened is not None:  # told of the socket while the reply is still awaited, so a caller can cut it short
+            opened(sock)
         resp = conn.getresponse()
     except (OSError, http.client.HTTPException) as e:
         conn.close()

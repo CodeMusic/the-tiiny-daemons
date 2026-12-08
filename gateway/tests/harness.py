@@ -31,9 +31,10 @@ class Home(unittest.TestCase):
         self.voice = standin.start_mini(standin.SingStandin(SING_KEY))
         for s in (self.tiiny, self.alpha, self.beta, self.ace, self.voice):
             self.addCleanup(s.stop)
+        self.alpha.speech, self.beta.speech = b"RIFF-alpha-voice", b"RIFF-beta-voice"
         self.minds = [
             Mind("Alpha", self.alpha.url, ALPHA_KEY, think="alpha-think", quick="alpha-quick", speak="alpha-speak"),
-            Mind("Beta", self.beta.url, BETA_KEY, think="beta-think", leaves_home=True),
+            Mind("Beta", self.beta.url, BETA_KEY, think="beta-think", speak="beta-speak", leaves_home=True),
             Mind("Ace", self.ace.url, ACE_KEY, kind="acestep", leaves_home=True),
             Mind("Voice", self.voice.url, SING_KEY, kind="singing"),
         ]
@@ -75,6 +76,11 @@ class Home(unittest.TestCase):
         body = dict(model="phone-model", messages=[{"role": "user", "content": "hi"}], stream=True)
         body.update(req)
         return self.ask("POST", "/v1/chat/completions", body, headers)
+
+    def speak(self, headers=None, **req):
+        body = dict(model="phone-voice", input="hello there", voice="daemon-voice", instructions="a small clear voice")
+        body.update(req)
+        return self.ask("POST", "/v1/audio/speech", body, headers)
 
     def wait_for(self, what, timeout=5):
         end = time.time() + timeout

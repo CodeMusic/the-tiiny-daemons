@@ -265,10 +265,21 @@ class Songs(harness.Home):
         self.assertEqual(form["lyrics"][1], b"sing it\nsing it")
         self.assertEqual(form["prompt"][1], b"gentle")
         self.assertEqual(form["audio_duration"][1], b"30")
+        self.assertEqual(form["audio_format"][1], b"wav")  # ACE-Step answers mp3 unless asked (release_task_models.py:101)
         self.assertEqual(self.ace.requests[0][2]["authorization"], "Bearer " + ACE_KEY)
         self.assertEqual(self.ask("GET", "/jobs/%s/file" % job)[2], b"RIFF-ace-step-song")
         for r in self.ace.requests:  # the Tiiny's key never goes to another mind
             self.assertNotIn(standin.KEY, json.dumps(r[2]) + r[3].decode("latin-1"))
+
+    def test_an_acestep_mind_that_answers_mp3_is_kept_as_mp3(self):
+        self.ace.audio, self.ace.audio_type = b"ID3-mp3", "audio/mpeg"
+        job, got = self.finish(self.song({"X-Allow": "world"}))
+        self.assertEqual((got["state"], got["mime"]), ("done", "audio/mpeg"))
+        path = self.jobs.file(job, self.jobs_owner())[0]
+        self.assertTrue(path.endswith(".mp3"), path)
+
+    def jobs_owner(self):
+        return self.phones.check(self.key).key_hash
 
     def test_a_mind_that_leaves_home_needs_world(self):
         job, got = self.finish(self.song())  # default allow: home

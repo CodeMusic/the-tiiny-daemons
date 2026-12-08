@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import queue
 import re
+import socket
 import threading
 import time
 from dataclasses import dataclass, field
@@ -25,6 +26,8 @@ ALLOWS = ("tiiny", "home", "world")
 RETRY_STATUS = (401, 403, 404, 408, 429)  # and every 5xx: refused for load, for absence, or for the gateway's own key
 KEEP_FIELDS = ("messages", "temperature", "top_p", "max_tokens", "max_completion_tokens", "stop", "presence_penalty",
                "frequency_penalty", "seed", "tools", "tool_choice", "response_format", "stream_options")
+SPEECH_S = 300  # the speech route's own limit: how long the last one left may take to begin its audio
+STANDARD_VOICES = ("alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse")
 MAX_BEFORE_WORDS = 4 * 1024 * 1024
 RECENT_S = 600
 CHECK_CACHE_S = 15
@@ -96,6 +99,27 @@ def request_for(target: Target, request: dict) -> bytes:
         return json.dumps(request).encode("utf-8")
     out = {k: request[k] for k in KEEP_FIELDS if k in request}
     out["model"], out["stream"] = target.model, True
+    return json.dumps(out).encode("utf-8")
+
+
+def speech_path(target: Target) -> str:
+    if target.kind == "tiiny":
+        return routes.upstream_path(routes.Route("chat", "speech"))
+    return base_path(target.url, "audio/speech")
+
+
+def speech_body(target: Target, request: dict) -> bytes:
+    """The Tiiny gets the request as the phone made it. Another mind gets its own speak model, the text, and only the
+    ordinary fields: the Tiiny's voice recipe (`instructions`) and its voice names are the Tiiny's own, so `voice`
+    goes only when it is one of OpenAI's standard names, and `instructions` never."""
+    if target.kind == "tiiny":
+        return json.dumps(request).encode("utf-8")
+    out = {"model": target.model}
+    for k in ("input", "response_format", "speed"):
+        if k in request:
+            out[k] = request[k]
+    if request.get("voice") in STANDARD_VOICES:
+        out["voice"] = request["voice"]
     return json.dumps(out).encode("utf-8")
 
 
@@ -176,12 +200,13 @@ class Stream:
 class _Attempt:
     """One target, asked on a thread of its own so that the gateway can go on keeping time (and be hung up on)."""
 
-    def __init__(self, target: Target, body: bytes, connect_s: float, read_s: float, final: bool):
-        self.target, self.final, self._read_s = target, final, read_s
+    def __init__(self, target: Target, body: bytes, connect_s: float, read_s: float, final: bool, speech: bool = False):
+        self.target, self.final, self._read_s, self._speech = target, final, read_s, speech
         self.results: "queue.Queue" = queue.Queue()
         self._lock = threading.Lock()
         self._abandoned = False
         self._up = None
+        self._sock = None  # known before the reply's headers are, so an answer still awaited can be cut off
         threading.Thread(target=self._go, args=(body, connect_s), daemon=True).start()
 
     def _deliver(self, item) -> None:
@@ -192,10 +217,24 @@ class _Attempt:
         if len(item) > 1 and hasattr(item[1], "close"):
             item[1].close()
 
+    def _opened(self, sock) -> None:
+        with self._lock:
+            self._sock = sock
+            if self._abandoned:
+                self._cut(sock)
+
+    @staticmethod
+    def _cut(sock) -> None:
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except (OSError, AttributeError):
+            pass
+
     def _go(self, body: bytes, connect_s: float) -> None:
         t = self.target
         try:
-            up = upstream.ask(t.url, t.key, "POST", chat_path(t), body, timeout=connect_s)
+            up = upstream.ask(t.url, t.key, "POST", speech_path(t) if self._speech else chat_path(t), body,
+                              timeout=connect_s, opened=self._opened)
         except upstream.UpstreamError:
             return self._deliver(("fail", "unreachable"))
         with self._lock:
@@ -212,7 +251,7 @@ class _Attempt:
     def _watch(self, up) -> None:
         if up.status != 200:
             return self._deliver(("status", up))
-        if "event-stream" not in up.content_type.lower():  # a plain JSON answer to a stream request: not taken
+        if not self._speech and "event-stream" not in up.content_type.lower():  # a plain JSON answer to a stream request: not taken
             up.close()
             return self._deliver(("fail", "notstream"))
         if self.final:  # nobody is left to fall back to: the answer is this one's, words or not
@@ -229,7 +268,7 @@ class _Attempt:
                 up.close()
                 return self._deliver(("fail", "ended"))
             seen += piece
-            verdict = scan.feed(piece)
+            verdict = "words" if self._speech else scan.feed(piece)  # for speech the first audio byte is the start
             if verdict == "words":
                 up.set_timeout(self._read_s)
                 return self._deliver(("words", up, seen))
@@ -245,9 +284,12 @@ class _Attempt:
             except queue.Empty:
                 item = None
                 self._abandoned = True
-            up = self._up
-        if item is None and up is not None:
-            up.close()
+            up, sock = self._up, self._sock
+        if item is None:
+            if up is not None:
+                up.close()
+            elif sock is not None:
+                self._cut(sock)
         return item
 
     def wait(self, seconds: float, gone: Optional[Callable[[], bool]]):
@@ -281,24 +323,27 @@ def _answer_of(up, mind: str, tried) -> Stream:
 
 def run(targets: List[Target], request: dict, first_byte_s: float = FIRST_BYTE_S, *,
         gone: Optional[Callable[[], bool]] = None, budget_s: float = CHOOSE_BUDGET_S,
-        final_s: float = FINAL_HEADERS_S, read_s: float = READ_S) -> Tuple[Target, Stream]:
+        final_s: float = FINAL_HEADERS_S, read_s: float = READ_S, speech: bool = False) -> Tuple[Target, Stream]:
     """Ask the targets in turn for one chat; return (the one that answered, its stream). The answerer is the first to
     send words, and once words have begun nobody else is asked. Refused, unreachable or silent for first_byte_s
     (no words: keep-alives and role-only chunks are not words) goes on to the next, closing the one left. The last
     one left is waited on. Choosing is held under budget_s in all, so the phone's first byte is never more than about
     budget_s + final_s away. If everyone fails, the last refusal that had an answer is returned (to be relayed), else
-    UpstreamError. Raises Cancelled if gone() says the phone has hung up."""
+    UpstreamError. Raises Cancelled if gone() says the phone has hung up. With speech=True the request is a speech
+    request, the first audio byte is the start, and the answer keeps the mind's own length and content type."""
     begin = time.monotonic()
     tried: List[str] = []
     held: Optional[Tuple[Target, Stream]] = None
     for i, t in enumerate(targets):
         final = i == len(targets) - 1 or (i > 0 and time.monotonic() - begin + first_byte_s > budget_s)
-        attempt = _Attempt(t, request_for(t, request), final_s if final else first_byte_s, read_s, final)
+        body = speech_body(t, request) if speech else request_for(t, request)
+        attempt = _Attempt(t, body, final_s if final else first_byte_s, read_s, final, speech)
         item = attempt.wait(final_s if final else first_byte_s, gone)
         kind = item[0] if item else "silent"
         name = public_name(t.name)
         if kind in ("words", "open"):
-            return t, Stream(200, item[1].content_type, None, name, up=item[1], head=item[2], tried=tried)
+            return t, Stream(200, item[1].content_type, item[1].length if speech else None, name, up=item[1],
+                             head=item[2], tried=tried)
         if kind == "status":
             answer = _answer_of(item[1], name, tried)
             code = answer.status

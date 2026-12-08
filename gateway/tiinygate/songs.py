@@ -127,7 +127,7 @@ def _multipart(fields: dict, files: dict) -> Tuple[bytes, str]:
 
 def _acestep(target: minds.Target, song: Song, report: Report) -> Tuple[bytes, str, str]:
     fields = {"task_type": "cover" if song.melody else "text2music", "prompt": song.style, "lyrics": song.lyrics,
-              "audio_duration": song.seconds}
+              "audio_duration": song.seconds, "audio_format": "wav"}  # it answers mp3 unless asked
     files = {}
     if song.melody:
         fields["audio_cover_strength"] = COVER_STRENGTH
@@ -202,6 +202,7 @@ def _singing(target: minds.Target, song: Song, report: Report) -> Tuple[bytes, s
     raise _Failed("slow")
 
 
+_SUFFIX = {"audio/wav": ".wav", "audio/mpeg": ".mp3", "audio/flac": ".flac", "audio/ogg": ".ogg", "audio/mp4": ".m4a"}
 _MAKERS = {"tiiny": _tiiny, "acestep": _acestep, "singing": _singing}
 
 
@@ -214,7 +215,7 @@ def make(config, health: minds.Health, song: Song, allow: str, report: Report) -
             data, mime, what = _MAKERS[t.kind](t, song, report)
         except _Failed:
             continue
-        path = report.new_file(".wav" if mime == "audio/wav" else ".m4a")
+        path = report.new_file(_SUFFIX.get(mime, ".audio"))
         with open(path, "wb") as f:
             f.write(data)
         health.reached(t.name)

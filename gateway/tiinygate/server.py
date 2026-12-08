@@ -41,6 +41,16 @@ def open_chat(server, request: dict, allow: str = "home", task: str = "think", g
     return stream
 
 
+def open_speech(server, request: dict, allow: str = "home", gone=None):
+    """Where a speech request goes: the Tiiny's voice first, then a home mind that speaks, on the same rules as chat."""
+    targets = minds.chain(server.config, "speak", allow)
+    target, stream = minds.run(targets, request, server.first_byte_s, gone=gone, speech=True,
+                               final_s=minds.SPEECH_S, read_s=minds.SPEECH_S)
+    if stream.status == 200:
+        server.health.reached(target.name)
+    return stream
+
+
 class Gateway(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -59,6 +69,7 @@ class Gateway(ThreadingHTTPServer):
         self.keepalive_s = KEEPALIVE_S
         self.poll_s = POLL_S
         self.open_chat = open_chat
+        self.open_speech = open_speech
 
     def service_actions(self):  # called by serve_forever between requests: old finished jobs go even when nobody asks
         if time.monotonic() - self._swept >= 60:
@@ -204,8 +215,9 @@ class Handler(BaseHTTPRequestHandler):
         if up.status in (401, 403):  # the gateway's own key was refused: not something the phone can mend
             up.close()
             return self._upstream_failed()
+        who = [("X-Mind", up.mind)] if up.status == 200 and getattr(up, "mind", None) else []
         try:
-            self._head(up.status, up.content_type, up.length)
+            self._head(up.status, up.content_type, up.length, who)
             while True:
                 piece = up.read()
                 if not piece:
@@ -280,10 +292,28 @@ class Handler(BaseHTTPRequestHandler):
 
     def _do_speech(self, route, body, phone):
         try:
-            up = self._ask("speech", method="POST", body=body, timeout=300)
+            req = json.loads(body)
+        except (ValueError, RecursionError):
+            req = None
+        if not isinstance(req, dict):
+            return self._json(400, {"error": "send a JSON object"})
+        try:  # X-Task is ignored here: the route says it is speech
+            up = self.server.open_speech(self.server, req, allow=minds.clean_allow(self.headers.get("X-Allow")),
+                                         gone=self._gone)
+        except minds.Cancelled:
+            self._note = "hangup"
+            self.close_connection = True
+            return
         except upstream.UpstreamError:
             return self._upstream_failed()
+        self._note_via(up)
         self._relay(up)
+
+    def _note_via(self, up) -> None:
+        mind = getattr(up, "mind", None)
+        if mind and up.status == 200:
+            tried = getattr(up, "tried", None)
+            self._via = " via=%s%s" % (mind, " after " + ",".join(tried) if tried else "")
 
     # ---- jobs: work too long for one request ----
     def _do_jobs(self, route, body, phone):
@@ -390,10 +420,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._upstream_failed()
         if up.status != 200:
             return self._relay(up)
-        mind = getattr(up, "mind", None)
-        if mind:
-            tried = getattr(up, "tried", None)
-            self._via = " via=%s%s" % (mind, " after " + ",".join(tried) if tried else "")
+        self._note_via(up)
         try:
             self._stream(up, joined)
         finally:

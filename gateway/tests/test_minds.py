@@ -268,6 +268,105 @@ class Falling(harness.Home):
         self.assertEqual(self.chat()[1]["x-mind"], "Alpha")
 
 
+class Speaking(harness.Home):
+    def test_tiiny_first(self):
+        status, h, body = self.speak()
+        self.assertEqual((status, h["x-mind"], body), (200, "tiiny", self.tiiny.speech))
+        self.assertEqual(h["content-type"], "audio/wav")
+        self.assertEqual(self.alpha.requests, [])
+        sent = json.loads(self.tiiny.requests[0][3])  # the Tiiny gets the request as the phone made it
+        self.assertEqual((sent["model"], sent["voice"], sent["instructions"]), ("phone-voice", "daemon-voice", "a small clear voice"))
+
+    def test_refused_goes_home_with_its_own_key_model_and_no_tiiny_only_voice_fields(self):
+        self.tiiny.speech_refuse = (503, {"error": {"message": "No suitable model is currently running."}})
+        status, h, body = self.speak({"X-Task": "think"})  # the route decides the task: X-Task is ignored
+        self.assertEqual((status, h["x-mind"], body), (200, "Alpha", b"RIFF-alpha-voice"))
+        sent = self.alpha.requests[0]
+        self.assertEqual(sent[1], "/v1/audio/speech")
+        self.assertEqual(sent[2]["authorization"], "Bearer " + ALPHA_KEY)
+        got = json.loads(sent[3])
+        self.assertEqual(got, {"model": "alpha-speak", "input": "hello there"})  # no voice recipe, no instructions
+        self.assertNotIn(standin.KEY, json.dumps(sent[2]))
+        self.speak(voice="nova", response_format="mp3", speed=1.2)
+        self.assertEqual(json.loads(self.alpha.requests[1][3]),
+                         {"model": "alpha-speak", "input": "hello there", "voice": "nova", "response_format": "mp3", "speed": 1.2})
+
+    def test_nothing_for_20s_goes_home_and_the_one_left_is_closed(self):  # 20 s is first_byte_s, 0.4 s here
+        self.tiiny.speech_quiet_s = 1.0
+        t0 = time.monotonic()
+        status, h, body = self.speak()
+        self.assertEqual((status, h["x-mind"]), (200, "Alpha"))
+        self.assertGreaterEqual(time.monotonic() - t0, 0.35)
+        self.assertTrue(self.tiiny.closed.wait(3), "the Tiiny was left holding the request")
+
+    def test_the_last_one_left_is_waited_on(self):
+        self.tiiny.speech_quiet_s = 1.0  # more than twice the limit
+        status, h, body = self.speak({"X-Allow": "tiiny"})
+        self.assertEqual((status, h["x-mind"], body), (200, "tiiny", self.tiiny.speech))
+
+    def test_never_restarts_after_the_first_audio_byte(self):
+        self.tiiny.speech_cut = True
+        try:
+            status, h, body = self.speak()
+        except Exception:  # the phone sees the answer cut short
+            status = h = None
+        self.assertEqual(self.alpha.requests, [])
+
+    def test_leaves_home_needs_world(self):
+        self.tiiny.speech_refuse = (503, {"error": "busy"})
+        self.alpha.speech_refuse = (503, {"error": "busy"})
+        for headers in ({}, {"X-Allow": "home"}, {"X-Allow": "nonsense"}):
+            self.assertEqual(self.speak(headers)[0], 503, headers)
+        self.assertEqual(self.beta.requests, [])
+        status, h, body = self.speak({"X-Allow": "world"})
+        self.assertEqual((status, h["x-mind"], body), (200, "Beta", b"RIFF-beta-voice"))
+        self.alpha.requests.clear()
+        self.assertEqual(self.speak({"X-Allow": "tiiny"})[0], 503)
+        self.assertEqual(self.alpha.requests, [])
+
+    def test_a_bad_request_is_not_retried_and_a_refusal_has_no_x_mind(self):
+        self.tiiny.speech_refuse = (400, {"error": {"message": "your request is wrong"}})
+        status, h, body = self.speak()
+        self.assertEqual(status, 400)
+        self.assertNotIn("x-mind", h)
+        self.assertEqual(self.alpha.requests, [])
+
+    def test_unreachable_goes_home_and_nobody_is_502(self):
+        self.tiiny.stop()
+        self.assertEqual(self.speak()[1]["x-mind"], "Alpha")
+        self.alpha.stop()
+        self.assertEqual(self.speak()[0], 502)
+
+    def test_the_gateways_own_key_refused_goes_home(self):
+        self.tiiny.speech_refuse = (401, {"error": "bad key"})
+        self.assertEqual(self.speak()[1]["x-mind"], "Alpha")
+
+    def test_a_phone_that_hangs_up_while_choosing_frees_the_tiiny(self):
+        self.gate.first_byte_s = 5
+        self.tiiny.speech_quiet_s = 0.8
+        c = self.conn()
+        c.request("POST", "/v1/audio/speech", body=json.dumps({"input": "x"}),
+                  headers={"Authorization": "Bearer " + self.key})
+        time.sleep(0.3)
+        c.sock.shutdown(socket.SHUT_RDWR)
+        c.close()
+        self.assertTrue(self.tiiny.closed.wait(3), self.log)
+        self.assertTrue(self.wait_for(lambda: any("hangup" in l for l in self.log)), self.log)
+        self.assertEqual(self.alpha.requests, [])
+
+    def test_the_log_names_who_spoke_and_holds_no_words(self):
+        self.tiiny.speech_refuse = (503, {"error": "busy"})
+        self.speak(input="purple-zebra-secret-words")
+        text = "\n".join(self.log)
+        self.assertIn("via=Alpha", text)
+        for secret in (ALPHA_KEY, standin.KEY, self.key, "purple-zebra-secret-words"):
+            self.assertNotIn(secret, text)
+
+    def test_a_body_that_is_not_json_is_400(self):
+        self.assertEqual(self.ask("POST", "/v1/audio/speech", b"nope")[0], 400)
+        self.assertEqual(self.tiiny.requests, [])
+
+
 class Status(harness.Home):
     def test_ok_means_it_answered_a_quick_check(self):
         self.beta.stop()

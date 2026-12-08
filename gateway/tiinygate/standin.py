@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import json
+import select
+import socket
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 KEY = "standin-key-not-real"
@@ -33,6 +36,9 @@ class Standin(ThreadingHTTPServer):
         self.error_event = None  # send this as an in-stream {"error": ...} event after the pieces
         self.speech = b"RIFF-pretend-audio"
         self.refuse = None  # (code, object): answer a chat with this at once, as a busy or absent model would
+        self.speech_refuse = None  # (code, object): answer a speech request with this at once
+        self.speech_quiet_s = 0.0  # silence before the audio
+        self.speech_cut = False  # send some audio, then hang up on a promised length
         self.music = None  # bytes the music route returns; None: no music model is loaded (503)
         self.lock = threading.Lock()
 
@@ -74,6 +80,32 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+
+    def _speech(self):
+        srv = self.server
+        if srv.speech_refuse:
+            return self._reply(srv.speech_refuse[0], srv.speech_refuse[1])
+        end = time.monotonic() + srv.speech_quiet_s
+        while time.monotonic() < end:  # quiet, but noticing a hang-up as a real server would
+            ready, _, _ = select.select([self.connection], [], [], 0.02)
+            if ready and self.connection.recv(1, socket.MSG_PEEK) == b"":
+                srv.closed.set()
+                self.close_connection = True
+                return
+        try:
+            if srv.speech_cut:
+                self.send_response(200)
+                self.send_header("Content-Type", "audio/wav")
+                self.send_header("Content-Length", str(len(srv.speech) + 100))
+                self.end_headers()
+                self.wfile.write(srv.speech)
+                self.wfile.flush()
+                self.connection.shutdown(2)
+                self.close_connection = True
+                return
+            self._reply(200, raw=srv.speech, ctype="audio/wav")
+        except (BrokenPipeError, ConnectionError):
+            srv.closed.set()
 
     def _chunk(self, data: bytes):
         self.wfile.write(b"%x\r\n%s\r\n" % (len(data), data))
@@ -119,7 +151,7 @@ class _Handler(BaseHTTPRequestHandler):
                                                        "type": "service_unavailable"}})
                 return self._reply(200, raw=srv.music, ctype="audio/wav")
             if path == "/v1/audio/speech":
-                return self._reply(200, raw=srv.speech, ctype="audio/wav")
+                return self._speech()
             if path.startswith("/api/v1/models/"):
                 return self._reply(200, {"ok": True, "did": path})
         if self.command == "DELETE" and path.startswith("/api/v1/models/"):
@@ -255,6 +287,7 @@ class AceStandin(_Mini):
         self.polls = 0
         self.fail = False
         self.audio = b"RIFF-ace-step-song"
+        self.audio_type = "audio/wav"
         self.forms = []  # the parsed multipart of each /release_task
 
     def answer(self, method, path, headers, body):
@@ -271,7 +304,7 @@ class AceStandin(_Mini):
             result = json.dumps([{"file": "/v1/audio?path=%2Ftmp%2Fsong.wav"}]) if done else "[]"
             return _j(200, {"code": 200, "data": [{"task_id": "task-1", "status": 1 if done else 0, "result": result}]})
         if method == "GET" and path.startswith("/v1/audio?path="):
-            return 200, "audio/wav", self.audio
+            return 200, self.audio_type, self.audio
         return _j(404, {})
 
 
