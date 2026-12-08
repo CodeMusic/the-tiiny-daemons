@@ -338,7 +338,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(405, {"error": "not allowed"})
         if len(route.args) == 2:
             return self._job_file(route.args[0], phone)
-        got = srv.jobs.get(route.args[0], phone.key_hash)
+        ident = route.args[0]
+        if ident.startswith("asked-"):  # by the phone's own name for it: the reply that had ours may have been lost
+            got = srv.jobs.asked(ident[len("asked-"):], phone.key_hash)
+        else:
+            got = srv.jobs.get(ident, phone.key_hash)
         if got is None:  # unknown, expired, or another phone's: the same answer
             return self._json(404, {"error": "no such job"})
         self._json(200, got)
@@ -360,7 +364,7 @@ class Handler(BaseHTTPRequestHandler):
             return songs.make(cfg, health, song, allow, report)
 
         try:
-            ident = srv.jobs.start("song", work, phone.key_hash)
+            ident = srv.jobs.start("song", work, phone.key_hash, song.request)
         except Busy:
             return self._json(429, {"error": "songs are waiting already; try again soon"}, [("Retry-After", "60")])
         self._note = "job"

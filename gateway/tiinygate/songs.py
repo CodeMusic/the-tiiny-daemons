@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import base64
 import binascii
+import io
 import json
 import re
 import secrets
 import time
+import wave
 from typing import Optional, Tuple
 from urllib.parse import urlsplit
 
@@ -21,6 +23,9 @@ TIINY_MUSIC_MODEL = "ACE-Step/AceStep-XL-Turbo"
 MAX_LYRICS, MAX_TITLE, MAX_STYLE = 8000, 200, 500
 MAX_MELODY = 10 * 1024 * 1024
 MAX_SING = 16 * 1024  # the singing door takes no more
+MAX_TIMES = 60
+MAX_MODEL = 200
+_REQUEST = re.compile(r"[0-9a-f]{32}")
 MIN_SECONDS, MAX_SECONDS, DEFAULT_SECONDS = 10, 300, 60
 MAX_SONG = 128 * 1024 * 1024
 MAX_WAIT_S = 20 * 60  # for a mind that works in the background
@@ -31,7 +36,9 @@ COVER_STRENGTH = "0.8"
 
 
 class Song:
-    def __init__(self, title: str, style: str, lyrics: str, seconds: int, melody: Optional[bytes], sing: Optional[dict]):
+    def __init__(self, title: str, style: str, lyrics: str, seconds: int, melody: Optional[bytes], sing: Optional[dict],
+                 model: str = TIINY_MUSIC_MODEL, request: str = ""):
+        self.model, self.request = model, request
         self.title, self.style, self.lyrics, self.seconds, self.melody, self.sing = title, style, lyrics, seconds, melody, sing
 
 
@@ -60,10 +67,41 @@ def parse(req) -> Song:
             raise ValueError("melody_b64 must be base64")
         if len(melody) > MAX_MELODY or melody[:4] != b"RIFF" or melody[8:12] != b"WAVE":
             raise ValueError("melody_b64 must be a WAV")
+        times = req.get("melody_times")
+        if times is not None:
+            if isinstance(times, bool) or not isinstance(times, int) or not 1 <= times <= MAX_TIMES:
+                raise ValueError("melody_times must be 1 to %d" % MAX_TIMES)
+            melody = _gone_through(melody, times, int(seconds))
+    model = req.get("model", TIINY_MUSIC_MODEL)
+    if not isinstance(model, str) or len(model) > MAX_MODEL or not routes.MODEL_ID.fullmatch(model):
+        raise ValueError("model must be a model's id")
+    request = req.get("request")
+    if request is not None and (not isinstance(request, str) or not _REQUEST.fullmatch(request)):
+        raise ValueError("request must be 32 hexadecimal digits")
     sing = req.get("sing")
     if sing is not None and (not isinstance(sing, dict) or len(json.dumps(sing)) > MAX_SING):
         raise ValueError("sing must be an object up to 16 KB")
-    return Song(title.strip(), style.strip(), lyrics.strip(), int(seconds), melody, sing)
+    return Song(title.strip(), style.strip(), lyrics.strip(), int(seconds), melody, sing, model, request or "")
+
+
+def _gone_through(melody: bytes, times: int, seconds: int) -> bytes:
+    """The melody over and over, then silence: just this many seconds. So a phone need send it only once."""
+    try:
+        with wave.open(io.BytesIO(melody)) as w:
+            how, one = w.getparams(), w.readframes(w.getnframes())
+    except (wave.Error, EOFError, RuntimeError, ValueError):
+        raise ValueError("melody_b64 must be a WAV")
+    size = how.nchannels * how.sampwidth
+    want = seconds * how.framerate * size
+    if not one or not 8000 <= how.framerate or how.sampwidth < 2 or want > MAX_MELODY:
+        raise ValueError("melody_b64 must be a WAV")
+    with io.BytesIO() as held:
+        with wave.open(held, "wb") as w:
+            w.setnchannels(how.nchannels)
+            w.setsampwidth(how.sampwidth)
+            w.setframerate(how.framerate)
+            w.writeframes((one * min(times, want // len(one) + 1))[:want].ljust(want, b"\0"))
+        return held.getvalue()
 
 
 class _Failed(Exception):
@@ -144,7 +182,7 @@ def _tiiny(target: minds.Target, song: Song, report: Report) -> Tuple[bytes, str
     config = {"lyrics": song.lyrics, "caption": song.style, "seconds_total": song.seconds}
     if song.melody:
         config["reference_audio_base64"] = base64.b64encode(song.melody).decode("ascii")
-    body = json.dumps({"model": TIINY_MUSIC_MODEL, "config": config}).encode("utf-8")
+    body = json.dumps({"model": song.model, "config": config}).encode("utf-8")
     status, ctype, data = _call(target, "POST", routes.upstream_path(routes.Route("chat", "music")), body,
                                 timeout=MAX_WAIT_S, limit=MAX_SONG)
     if status != 200 or data[:4] != b"RIFF":  # 503 is "no music model is running": not ours to start

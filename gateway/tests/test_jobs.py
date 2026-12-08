@@ -1,15 +1,19 @@
 import base64
+import gc
+import io
 import json
 import os
 import stat
 import threading
 import time
 import unittest
+import wave
+import weakref
 
 import harness
 import support  # noqa: F401
 from harness import ACE_KEY, SING_KEY
-from tiinygate import jobs as jobsmod, songs, standin
+from tiinygate import jobs as jobsmod, server, songs, standin
 from tiinygate.jobs import Busy, JobError, Jobs, Result
 
 MELODY = b"RIFF\x24\x00\x00\x00WAVEfmt the creature's own tune"
@@ -190,6 +194,49 @@ class Queueing(unittest.TestCase):
         self.assertFalse(os.path.exists(old))
         self.assertTrue(os.path.exists(keep))
 
+    def test_a_job_that_is_over_keeps_nothing_it_was_given(self):
+        class Melody:
+            pass
+
+        class Unfit(BaseException):
+            pass
+
+        def ends(how):
+            held = Melody()
+
+            def work(report, held=held):
+                if how:
+                    raise how
+                return Result(text="fine")
+            return work, weakref.ref(held)
+
+        jobs = Jobs(self.root, now=self.clock)
+        for n, how in enumerate((None, JobError("no"), ValueError("x"), Unfit())):
+            work, held = ends(how)
+            ident = jobs.start("k%d" % n, work, OWNER)
+            del work
+            self.assertTrue(wait_until(lambda: jobs.get(ident, OWNER)["state"] in ("done", "failed")))
+            if how:
+                how.__traceback__ = None  # only this test's own hold on it
+
+            def gone():
+                gc.collect()
+                return held() is None
+            self.assertTrue(wait_until(gone), how)
+
+    def test_the_same_request_is_the_same_job(self):
+        jobs = Jobs(self.root, now=self.clock)
+        one = jobs.start("song", self.quick(), OWNER, request="a" * 32)
+        self.assertEqual(jobs.start("song", self.quick(), OWNER, request="a" * 32), one)
+        self.assertTrue(wait_until(lambda: jobs.get(one, OWNER)["state"] == "done"))
+        self.assertEqual(jobs.start("song", self.quick(), OWNER, request="a" * 32), one)  # and once it is over
+        self.assertEqual(jobs.asked("a" * 32, OWNER)["id"], one)
+        self.assertIsNone(jobs.asked("a" * 32, OTHER))
+        self.assertIsNone(jobs.asked("", OWNER))
+        others = {one, jobs.start("song", self.quick(), OTHER, request="a" * 32), jobs.start("song", self.quick(), OWNER, request="b" * 32),
+                  jobs.start("song", self.quick(), OWNER), jobs.start("song", self.quick(), OWNER)}
+        self.assertEqual(len(others), 5)
+
     def test_old_finished_jobs_are_bounded(self):
         jobs = Jobs(self.root, now=self.clock, max_kept=3)
         ids = []
@@ -350,6 +397,79 @@ class Songs(harness.Home):
         self.voice.stumbles = [("/v1/sing/job", 404)] * 2
         job, got = self.finish(self.song(sing=self.SING))
         self.assertEqual((got["by"], len(self.voice.stumbles)), ("tiiny", 1))
+
+    def test_a_song_asked_for_twice_is_made_once(self):
+        self.tiiny.music = b"RIFF-tiiny-song"
+        ask = "0123456789abcdef" * 2
+        job, got = self.finish(self.song(request=ask))
+        again = json.loads(self.song(request=ask)[2])
+        self.assertEqual(again["id"], job)
+        self.assertEqual(len([r for r in self.tiiny.requests if r[1] == "/v1/music/generate/wav"]), 1)
+        status, _, body = self.ask("GET", "/jobs/asked-" + ask)
+        self.assertEqual((status, json.loads(body)["id"]), (200, job))
+        for key, name in ((self.other_key, ask), (None, "f" * 32), (None, "")):
+            status, _, body = self.ask("GET", "/jobs/asked-" + name, **({"key": key} if key else {}))
+            self.assertEqual((status, json.loads(body)), (404, {"error": "no such job"}))
+
+    def test_a_song_found_again_is_not_too_many(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        self.jobs.max_waiting = 0
+        original = songs.make
+        songs.make = lambda *a, **k: (release.wait(5), jobsmod.Result())[1]
+        self.addCleanup(setattr, songs, "make", original)
+        self.assertEqual([self.song(request=r * 32)[0] for r in "aab"], [202, 202, 429])
+
+    def test_a_request_and_a_model_are_to_be_what_they_should(self):
+        for over in ({"request": 5}, {"request": ""}, {"request": "A" * 32}, {"request": "a" * 31}, {"request": "a" * 33}, {"request": "a" * 32 + "\n"},
+                     {"model": 5}, {"model": ""}, {"model": "../x"}, {"model": "a/b/c"}, {"model": "x\n"}, {"model": "a" * 300}):
+            self.assertEqual(self.song(**over)[0], 400, over)
+
+    def test_the_tiiny_is_asked_for_the_model_that_was_chosen(self):
+        self.tiiny.music = b"RIFF-tiiny-song"
+        self.finish(self.song(model="Pretend/Music"))
+        sent = [r for r in self.tiiny.requests if r[1] == "/v1/music/generate/wav"]
+        self.assertEqual(json.loads(sent[0][3])["model"], "Pretend/Music")
+
+    @staticmethod
+    def wav(frames, rate=8000):
+        with io.BytesIO() as held:
+            with wave.open(held, "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(rate)
+                w.writeframes(frames)
+            return base64.b64encode(held.getvalue()).decode()
+
+    def test_a_melody_sent_once_is_gone_through_as_often_as_said_for_just_as_long(self):
+        one = bytes(range(1, 251)) * 320  # 5 s
+        for times, seconds, want in ((2, 12, one * 2 + bytes(16000 * 2)), (3, 12, (one * 3)[:16000 * 12])):
+            song = songs.parse({"lyrics": "la", "seconds": seconds, "melody_b64": self.wav(one), "melody_times": times})
+            with wave.open(io.BytesIO(song.melody)) as w:
+                self.assertEqual((w.getframerate(), w.getnframes() / 8000), (8000, seconds))
+                self.assertEqual(w.readframes(w.getnframes()), want)
+
+    def test_a_melody_is_not_gone_through_for_ever(self):
+        fine = self.wav(b"ab" * 8000)
+        for over in ({"melody_times": 0}, {"melody_times": 61}, {"melody_times": True}, {"melody_times": "2"}, {"melody_times": 2, "melody_b64": self.wav(b"")},
+                     {"melody_times": 2, "melody_b64": base64.b64encode(MELODY).decode()},
+                     {"melody_times": 2, "seconds": 300, "melody_b64": self.wav(b"ab" * 8000, 192000)}):
+            self.assertEqual(self.song(**{"melody_b64": fine, **over})[0], 400, over)
+
+    def test_a_slow_line_is_waited_for_while_anything_comes(self):
+        self.tiiny.music = b"RIFF-tiiny-song"
+        self.addCleanup(setattr, server.Handler, "timeout", server.Handler.timeout)
+        server.Handler.timeout = 0.4
+        body = json.dumps({"lyrics": "la", "seconds": 30}).encode()
+        c = self.conn()
+        c.putrequest("POST", "/jobs/song")
+        c.putheader("Authorization", "Bearer " + self.key)
+        c.putheader("Content-Length", str(len(body)))
+        c.endheaders()
+        for i in range(0, len(body), 4):  # about 2 s in all
+            c.send(body[i:i + 4])
+            time.sleep(0.2)
+        self.assertEqual(c.getresponse().status, 202)
 
     def test_another_phone_cannot_see_a_song(self):
         self.tiiny.music = b"RIFF-tiiny-song"

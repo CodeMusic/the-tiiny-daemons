@@ -60,8 +60,9 @@ class Report:
 
 
 class _Job:
-    def __init__(self, id: str, kind: str, work: Callable, owner: str, folder: str):
-        self.id, self.kind, self.work, self.owner, self.folder = id, kind, work, owner, folder
+    def __init__(self, id: str, kind: str, work: Callable, owner: str, folder: str, request: str = ""):
+        self.id, self.kind, self.owner, self.folder, self.request = id, kind, owner, folder, request
+        self.work: Optional[Callable] = work  # until it is over
         self.state, self.progress, self.by, self.text, self.mime, self.error = "queued", 0.0, "", "", "", None
         self.path: Optional[str] = None
         self.finished_at: Optional[float] = None
@@ -82,15 +83,19 @@ class Jobs:
                 shutil.rmtree(os.path.join(self.root, name), ignore_errors=True)
 
     # ---- starting ----
-    def start(self, kind: str, work: Callable, owner_key_hash: str) -> str:
-        """Begin work(report) -> Result; Busy if too many of this kind are waiting already."""
+    def start(self, kind: str, work: Callable, owner_key_hash: str, request: str = "") -> str:
+        """Begin work(report) -> Result; Busy if too many of this kind are waiting already. `request` is the phone's own name
+        for what it asks: the same one again is the same job."""
         self.sweep()
         with self._lock:
+            before = self._asked(request, owner_key_hash)
+            if before is not None and before.kind == kind:
+                return before.id
             line = self._waiting.setdefault(kind, deque())
             if kind in self._running and len(line) >= self.max_waiting:
                 raise Busy(kind)
             ident = secrets.token_hex(16)
-            job = _Job(ident, kind, work, owner_key_hash, os.path.join(self.root, ident))
+            job = _Job(ident, kind, work, owner_key_hash, os.path.join(self.root, ident), request)
             self._jobs[ident] = job
             if kind in self._running:
                 line.append(ident)
@@ -135,9 +140,19 @@ class Jobs:
                 job.state, job.finished_at = "failed", self.now()
             shutil.rmtree(job.folder, ignore_errors=True)
         finally:
+            job.work = None  # it holds all that was sent: a melody is megabytes
             self.sweep()
 
     # ---- asking ----
+    def _asked(self, request: str, owner: str) -> Optional[_Job]:
+        return next((j for j in self._jobs.values() if request and j.request == request and self._mine(j.id, owner)), None)
+
+    def asked(self, request: str, owner_key_hash: str) -> Optional[dict]:
+        """The job this phone began with this request."""
+        with self._lock:
+            job = self._asked(request, owner_key_hash)
+        return self.get(job.id, owner_key_hash) if job else None
+
     def _mine(self, ident: str, owner: str) -> Optional[_Job]:
         job = self._jobs.get(ident) if isinstance(ident, str) else None
         if job is None or not hmac.compare_digest(job.owner.encode("ascii", "replace"), owner.encode("ascii", "replace")):
