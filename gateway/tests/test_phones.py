@@ -143,6 +143,8 @@ class PhonesTests(unittest.TestCase):
         one = good["phones"][0]
         damaged = ["", "   ", "{ nope", "null", "[]", "{}", '"x"', '{"phones": []}', '{"phones": {}, "codes": []}', '{"phones": [3], "codes": []}',
                    '{"phones": [], "codes": [{}]}', "[" * 100000,
+                   '{"phones": "", "codes": ""}', '{"phones": [], "codes": {}}', json.dumps({"phones": [one], "codes": ""}),
+                   json.dumps({"phones": [[one]], "codes": []}), json.dumps({"phones": [dict(one, paired_at=True)], "codes": []}),
                    json.dumps({"phones": [dict(one, kind="king")], "codes": []}), json.dumps({"phones": [dict(one, key_hash=None)], "codes": []}),
                    json.dumps({"phones": [one], "codes": [{"hash": "x", "kind": "owner", "expires": "soon"}]})]
         for text in damaged + [b"\xff\xfe\x00"]:

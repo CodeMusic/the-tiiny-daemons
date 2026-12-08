@@ -262,7 +262,8 @@ Plainly, so you can decide:
   cancel one by one.
 - **Your words are not kept by the gateway.** It writes one short line per request (what was asked for and how it
   went), never a key or any message text. Answers and songs pass through; finished songs, videos and what commands made are
-  kept for six hours in the settings folder so the app can fetch them. [PRIVACY.md](../../PRIVACY.md) has the rest.
+  kept in the settings folder so the app can fetch them: for about six hours, or until you stop the gateway. After a crash, a
+  power cut or a closed window, they stay until it next starts. [PRIVACY.md](../../PRIVACY.md) has the rest.
 - **The tunnel's company carries your traffic.** With Cloudflare it passes through their servers. Read each company's own
   privacy page if that matters to you.
 - **It is a small program written by one person and not checked by outside experts.** Run it on a computer you trust,

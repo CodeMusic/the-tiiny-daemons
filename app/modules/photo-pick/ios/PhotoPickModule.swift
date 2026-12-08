@@ -6,40 +6,48 @@ import PhotosUI
 import UniformTypeIdentifiers
 
 public class PhotoPickModule: Module {
-  private var picking: Picking?
+  private weak var picker: PHPickerViewController? // it goes when it is closed, however that comes about
 
   public func definition() -> ModuleDefinition {
     Name("PhotoPick")
 
     AsyncFunction("pick") { (to: URL, most: Int, promise: Promise) in
-      guard self.picking == nil, let on = self.appContext?.utilities?.currentViewController() else {
+      if let before = self.picker {
+        if before.presentingViewController != nil { return promise.reject("PhotoPick", "The photos are being shown already.") }
+        (before.delegate as? Picking)?.done(nil) // it was never shown, or what it was over has gone
+      }
+      guard let on = self.appContext?.utilities?.currentViewController() else {
         return promise.reject("PhotoPick", "The photos could not be shown.")
       }
-      let picking = Picking { [weak self] picked in
-        self?.picking = nil
+      let picking = Picking { picked in
         guard let picked else { return promise.resolve(false) }
-        picked.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
-          if let data, small(data, most, to) { promise.resolve(true) } else { promise.reject("PhotoPick", "The photo could not be read.") }
+        picked.loadFileRepresentation(forTypeIdentifier: UTType.image.identifier) { file, _ in // which is there only until this ends
+          if let file, small(file, most, to) { promise.resolve(true) } else { promise.reject("PhotoPick", "The photo could not be read.") }
         }
       }
-      self.picking = picking
       var asked = PHPickerConfiguration()
       asked.filter = .images
       let picker = PHPickerViewController(configuration: asked)
       picker.delegate = picking
-      picker.presentationController?.delegate = picking
+      objc_setAssociatedObject(picker, &Picking.kept, picking, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+      self.picker = picker
       on.present(picker, animated: true)
+      if picker.presentingViewController != nil { picker.presentationController?.delegate = picking } // asked for sooner, it would keep one refused
     }.runOnQueue(.main)
   }
 }
 
-/// Tells once what was picked; nil if the picker was closed.
+/// Tells once what was picked; nil if none was. The picker alone keeps it, so if that goes without a word (it was refused, or went with the
+/// sheet under it), so does this, and says nil.
 private class Picking: NSObject, PHPickerViewControllerDelegate, UIAdaptivePresentationControllerDelegate {
+  static var kept: UInt8 = 0
   private var tell: ((NSItemProvider?) -> Void)?
 
   init(_ tell: @escaping (NSItemProvider?) -> Void) { self.tell = tell }
 
-  private func done(_ picked: NSItemProvider?) {
+  deinit { done(nil) }
+
+  func done(_ picked: NSItemProvider?) {
     let tell = self.tell
     self.tell = nil
     tell?(picked)
@@ -52,8 +60,8 @@ private class Picking: NSObject, PHPickerViewControllerDelegate, UIAdaptivePrese
   func presentationControllerDidDismiss(_ controller: UIPresentationController) { done(nil) }
 }
 
-private func small(_ data: Data, _ most: Int, _ to: URL) -> Bool {
-  guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+private func small(_ file: URL, _ most: Int, _ to: URL) -> Bool {
+  guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
     let about = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
     let wide = about[kCGImagePropertyPixelWidth] as? Double, let high = about[kCGImagePropertyPixelHeight] as? Double,
     wide > 0, high > 0

@@ -196,6 +196,40 @@ class Queueing(unittest.TestCase):
         self.assertFalse(os.path.exists(old))
         self.assertTrue(os.path.exists(keep))
 
+    def test_closing_leaves_nothing_behind_not_even_from_what_ends_later(self):
+        go = threading.Event()
+        self.addCleanup(go.set)
+
+        def made(report):
+            path = report.new_file(".wav")
+            with open(path, "wb") as f:
+                f.write(b"song")
+            return Result(path=path, mime="audio/wav")
+
+        def late(report):
+            os.makedirs(report.folder)
+            go.wait(5)
+            os.makedirs(report.folder, exist_ok=True)  # as a program still going might
+            with open(os.path.join(report.folder, "late.mp4"), "wb") as f:
+                f.write(b"film")
+            return Result(path=f.name, mime="video/mp4")
+
+        done = self.jobs.start("song", made, OWNER)
+        self.assertTrue(wait_until(lambda: self.jobs.get(done, OWNER)["state"] == "done"))
+        going = self.jobs.start("skill", late, OWNER)
+        waiting = self.jobs.start("skill", made, OWNER)
+        with open(os.path.join(self.root, "notes.txt"), "w") as f:
+            f.write("mine")
+        self.assertTrue(wait_until(lambda: os.path.isdir(os.path.join(self.root, going))))
+        self.jobs.close()
+        self.assertEqual(os.listdir(self.root), ["notes.txt"])
+        go.set()
+        self.assertTrue(wait_until(lambda: self.jobs.state_of(going, OWNER) in ("done", "failed") and os.listdir(self.root) == ["notes.txt"]))
+        time.sleep(0.1)
+        self.assertEqual((os.listdir(self.root), self.jobs.state_of(waiting, OWNER)), (["notes.txt"], "queued"))
+        with self.assertRaises(Busy):
+            self.jobs.start("song", made, OWNER)
+
     def test_a_job_that_is_over_keeps_nothing_it_was_given(self):
         class Melody:
             pass

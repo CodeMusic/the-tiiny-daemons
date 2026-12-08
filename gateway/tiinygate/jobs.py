@@ -78,10 +78,9 @@ class Jobs:
         self._jobs = {}  # id -> _Job
         self._waiting = {}  # kind -> deque of ids behind the running one
         self._running = {}  # kind -> id
+        self._closed = False
         fsutil.ensure_dir(self.root)
-        for name in os.listdir(self.root):  # what an earlier run left, and only what looks like ours
-            if _OURS.match(name):
-                shutil.rmtree(os.path.join(self.root, name), ignore_errors=True)
+        self._clear()  # what an earlier run left
 
     # ---- starting ----
     def start(self, kind: str, work: Callable, owner_key_hash: str, request: str = "") -> str:
@@ -89,6 +88,8 @@ class Jobs:
         for what it asks: the same one again is the same job."""
         self.sweep()
         with self._lock:
+            if self._closed:
+                raise Busy(kind)
             before = self._asked(request, owner_key_hash)
             if before is not None and before.kind == kind:
                 return before.id
@@ -113,6 +114,8 @@ class Jobs:
             if job is not None:
                 self._do(job)
             with self._lock:
+                if self._closed:
+                    return
                 line = self._waiting.get(kind)
                 while line:
                     nxt = self._jobs.get(line.popleft())
@@ -142,6 +145,8 @@ class Jobs:
             shutil.rmtree(job.folder, ignore_errors=True)
         finally:
             job.work = None  # it holds all that was sent: a melody is megabytes
+            if self._closed:
+                shutil.rmtree(job.folder, ignore_errors=True)
             self.sweep()
 
     # ---- asking ----
@@ -188,6 +193,20 @@ class Jobs:
             return sum(j.finished_at is None for j in self._jobs.values())
 
     # ---- tidying ----
+    def _clear(self) -> None:
+        for name in os.listdir(self.root):  # only what looks like ours
+            if _OURS.match(name):
+                shutil.rmtree(os.path.join(self.root, name), ignore_errors=True)
+
+    def close(self) -> None:
+        """The gateway is stopping: nothing more is begun, and no file is left behind."""
+        with self._lock:
+            self._closed = True
+        try:
+            self._clear()
+        except OSError:
+            pass  # cleared when it next starts
+
     def sweep(self) -> None:
         """Forget finished jobs six hours old, and the oldest past the limit; their files go with them."""
         with self._lock:

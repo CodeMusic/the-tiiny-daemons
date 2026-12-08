@@ -155,13 +155,13 @@ except ProcessLookupError:
 - Anything else, an error code, or a file that isn't there, is empty, is bigger than 128 MB or isn't of a kind listed above,
   ends it, and the phone is told. It is never started again by itself.
 - After an hour, or when you stop the gateway, the gateway stops following it. **It doesn't end the work**: a skill left going
-  in the background goes on.
+  in the background goes on, but the folder made for that run is deleted, with what is in it.
 
 ## On the phone
 
 When a message you send fits a command, the app asks: **Run** it, **Just chat** (send it to your Tiiny as usual), or
 **Cancel**. If you turned *The phone asks first* off, it runs at once. What comes back is shown in the conversation; if you
-close the app meanwhile, it is there when you return (your home computer keeps it for six hours).
+close the app meanwhile, it is there when you return (your home computer keeps it for about six hours, unless the gateway is stopped).
 
 **Settings > Commands** lists them, and can turn any of them off for that phone. A command you have just made is there when
 you next open the app. If the phone can't reach your home computer, its commands don't work, and the message is chatted.

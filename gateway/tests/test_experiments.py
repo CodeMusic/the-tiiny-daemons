@@ -1,6 +1,8 @@
 """Experiments: skills on this computer, singing, and videos made by the Tiiny. Off for a phone until it is told otherwise."""
+import contextlib
 import json
 import os
+import socket
 import sys
 import threading
 import time
@@ -269,6 +271,40 @@ class Stopping(unittest.TestCase):
                 cfg = Config(tiiny_url="http://127.0.0.1:9", tiiny_key="k", port=0)
                 cli.run_gateway(cfg, Phones(os.path.join(tmp, "phones.json")), jobs, ctx, [])
                 self.assertEqual(any("no longer follow" in x for x in out), want, out)
+
+    def test_what_was_made_goes_with_it_however_it_stops_but_never_another_gateways(self):
+        import tempfile
+        from tiinygate.config import Config
+        from tiinygate.phones import Phones
+
+        def stop(gate):
+            threading.Thread(target=gate.shutdown).start()
+
+        def wrong(gate):
+            raise RuntimeError("something unforeseen")
+
+        for serving, error in ((stop, None), (wrong, RuntimeError)):
+            with tempfile.TemporaryDirectory() as tmp, socket.socket() as other:
+                jobs, ctx = Jobs(os.path.join(tmp, "jobs")), cli.Context(env={})
+                ctx.out = ctx.log = lambda line: None
+                ctx.serving = serving
+
+                def run(port):
+                    cli.run_gateway(Config(tiiny_url="http://127.0.0.1:9", tiiny_key="k", port=port),
+                                    Phones(os.path.join(tmp, "phones.json")), jobs, ctx, [])
+
+                def make(report):
+                    return Result(path=report.new_file(".wav"), mime="audio/wav")
+                ident = jobs.start("song", make, "f" * 64)
+                self.assertTrue(wait_until(lambda: jobs.state_of(ident, "f" * 64) == "done"))
+                other.bind(("127.0.0.1", 0))
+                other.listen()
+                with self.assertRaises(cli.Fail):
+                    run(other.getsockname()[1])
+                self.assertEqual(os.listdir(jobs.root), [ident])
+                with self.assertRaises(error) if error else contextlib.nullcontext():
+                    run(0)
+                self.assertEqual(os.listdir(jobs.root), [])
 
 
 class Sing(Experiments):

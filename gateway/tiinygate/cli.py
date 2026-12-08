@@ -308,7 +308,8 @@ def run_gateway(cfg: Config, phones: Phones, jobs: Jobs, ctx: Context, lines: Li
                 pass
     finally:
         gate.server_close()
-    left = jobs.unfinished()
+        left = jobs.unfinished()
+        jobs.close()
     if left:
         ctx.out("%s still being made for a phone. I no longer follow %s, and the phone will say so when it next looks."
                 % (("One thing was", "it") if left == 1 else ("%d things were" % left, "them")))

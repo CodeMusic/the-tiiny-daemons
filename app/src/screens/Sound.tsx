@@ -13,14 +13,13 @@ export const BROKEN = "This couldn't be shown.";
 export function Sound({ uri }: { uri: string }) {
   const styles = useStyles();
   const player = useAudioPlayer(uri);
-  const { playing, currentTime, duration, error, didJustFinish } = useAudioPlayerStatus(player);
+  const { playing, currentTime, duration, error, didJustFinish, timeControlStatus } = useAudioPlayerStatus(player);
   const turn = useTurn(player);
   useEffect(() => { if (didJustFinish) turn.done(); }, [didJustFinish, turn]);
+  const paused = timeControlStatus === 'paused';
+  useEffect(() => { if (paused) turn.done(); }, [paused, turn]); // whoever paused it: a call does, too
   const press = async () => {
-    if (playing) {
-      player.pause();
-      return turn.done();
-    }
+    if (playing) return player.pause();
     await turn.take();
     if (duration && currentTime >= duration - 0.1) await player.seekTo(0).catch(() => {});
     player.play();

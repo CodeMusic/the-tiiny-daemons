@@ -1,6 +1,6 @@
 // A song made to order: settling on its words, and its bubble. All words DRAFT.
 import { use, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { ActivityIndicator, Alert, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Alert, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 
 import phoneMind from '../../modules/phone-mind';
 import { canSwitchThinking, thinkers } from '../chat/turns';
@@ -95,10 +95,12 @@ export function useSongs(gateway: Gateway, settings: Settings, daemon: Daemon): 
 export function SongReadying({ name }: { name: string }) {
   const styles = useStyles();
   const colour = useColour();
+  const words = `${name} is getting ready to sing…`;
+  useEffect(() => { AccessibilityInfo.announceForAccessibility(sayable(words)); }, [words]);
   return (
-    <View style={styles.readying} accessible accessibilityLiveRegion="polite">
+    <View style={styles.readying} accessible accessibilityLabel={sayable(words)}>
       <ActivityIndicator color={colour.soft} />
-      <Text style={styles.note}>{`${name} is getting ready to sing…`}</Text>
+      <Text style={styles.note}>{words}</Text>
     </View>
   );
 }

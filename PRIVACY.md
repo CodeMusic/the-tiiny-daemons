@@ -36,8 +36,12 @@ unless you turn them on in the app, which says first what they will be sent. Wha
 **What a command asked and brought back** isn't told to the AI in regular mode. In DAEMONS mode your daemon is told, once, so
 that it can tell you; never by a mind that leaves home.
 
-**The tunnel.** Away from home, all of this passes through the tunnel you chose. It is encrypted on the way; Cloudflare, as it
+**The tunnel.** With an `https` address, all of this passes through the tunnel you chose, wherever you are. It is encrypted on the way; Cloudflare, as it
 works, could read what passes through its computers, and Tailscale says its Funnel can't. See their own policies.
+
+**An `http` address at home isn't encrypted.** If you typed one, anyone who can listen on that network can read what passes between the
+phone and the gateway, its key included. Use `https`, unless you trust everyone on it. From the gateway to your Tiiny, too, it is `http`
+if the address you gave in setup is.
 
 ## What the gateway keeps, on your computer
 
@@ -46,7 +50,11 @@ In the folder `.tiiny-daemons`, in your home folder, readable only by you:
 - your Tiiny's address and key, and those of any other minds;
 - each paired phone's name, kind and when it paired, and its key and pairing codes only as scrambled copies that can't be turned back;
 - the commands you made, with your scripts and skills;
-- songs, videos and what commands made, for six hours at most, so that the phone can fetch them.
+- songs, videos and what commands made, so that the phone can fetch them. While the gateway runs, each is deleted within about six
+  hours of being finished. When you stop the gateway (with Ctrl+C, or by a Mac or Linux telling it to), they are all deleted. **If it ends without
+  the chance** (a crash, a power cut, its window being closed, Windows ending it), **they stay in the `jobs` folder in there until the gateway next starts**,
+  when it deletes them first. The same is so of a file still in use, or put there by a skill that goes on by itself. If you never
+  start it again, delete that folder yourself.
 
 While it runs it prints one line for each request, such as `POST chat 200 owner 0.82s via=tiiny`: never a key, and never
 anything you said. If it starts at login, those lines are kept:

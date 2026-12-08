@@ -88,6 +88,7 @@ export function DaemonChat({ daemon, onLeave, ...props }: ChatProps & { daemon: 
   const faces = useMemo((): Faces => ({
     mine: <Picture quiet name={profile.picture} person={profile.name} size={FACE} />,
     theirs: place(<Sprite daemon={daemon} size={FACE} />),
+    name: daemon.name,
     size: FACE,
   }), [daemon, profile.picture, profile.name, place]);
 

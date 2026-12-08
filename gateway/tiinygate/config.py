@@ -34,6 +34,8 @@ class Mind:
     leaves_home: bool = False
 
     def __post_init__(self):
+        if not isinstance(self.name, str):
+            raise ValueError("a mind's name must be words")
         if reserved(self.name):
             raise NameTaken(self.name)
         if self.kind not in MIND_KINDS:

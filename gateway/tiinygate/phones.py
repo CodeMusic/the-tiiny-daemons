@@ -66,10 +66,11 @@ class Phones:
             if text is None:
                 return {"phones": [], "codes": []}
             data = json.loads(text)
-            sound = (all(isinstance(p[k], str) for p in data["phones"] for k in ("name", "key_hash"))
+            sound = (all(isinstance(data[k], list) for k in ("phones", "codes"))
+                     and all(isinstance(p[k], str) for p in data["phones"] for k in ("name", "key_hash"))
                      and all(isinstance(c["hash"], str) for c in data["codes"])
                      and all(d["kind"] in KINDS for d in data["phones"] + data["codes"])
-                     and all(isinstance(t, (int, float)) for t in [p["paired_at"] for p in data["phones"]] + [c["expires"] for c in data["codes"]]))
+                     and all(isinstance(t, (int, float)) and not isinstance(t, bool) for t in [p["paired_at"] for p in data["phones"]] + [c["expires"] for c in data["codes"]]))
         except (OSError, ValueError, KeyError, TypeError, RecursionError):
             sound = False
         if not sound:

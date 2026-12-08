@@ -4,9 +4,11 @@ import { memo, use, useEffect, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { blocks, spans, type Block } from '../chat/blocks';
+import { ANSWER, saidBy, YOU } from '../chat/who';
 import { answers } from '../chat/running';
 import { byline } from '../minds/chain';
 import { themed, useColour } from '../theme/use';
+import { sayable } from '../voice/words';
 import { FacesHere } from './faces';
 import { SPEAK, SpeakButton, STOP, useSpeaking, useSpokenNote } from './SpeakButton';
 import { SpeaksHere } from './speaks';
@@ -16,7 +18,7 @@ const GAP = 8; // between somebody and what they say
 export const Said = memo(function Said({ text }: { text: string }) {
   const styles = useStyles();
   const faces = use(FacesHere);
-  const bubble = <View style={styles.said}><Text style={styles.saidText} selectable>{text}</Text></View>;
+  const bubble = <View style={styles.said}><Text style={styles.saidText} selectable accessibilityLabel={saidBy(YOU, text)}>{text}</Text></View>;
   return faces ? <View style={[styles.line, styles.mine]}>{bubble}{faces.mine}</View> : bubble;
 });
 
@@ -41,14 +43,15 @@ export const Answer = memo(function Answer({ id, home = false, text, thinking, b
   // A piece is made anew once it is done with: iOS now and then leaves one that grew drawn at an earlier size.
   const key = (i: number) => (arriving && i === pieces.length - 1 ? 'growing' : i);
   const faces = use(FacesHere);
+  const name = faces?.name ?? ANSWER;
   const speaks = use(SpeaksHere);
   const speak = speaks && id !== undefined && !arriving && text.trim() ? () => speaks({ id, text, home }) : null;
   const spoken = useSpokenNote(id);
   const beside = faces && { marginLeft: faces.size + GAP };
   const said = (
     <>
-      {pieces.map((b, i) => <Piece key={key(i)} code={b.code} text={b.text} theirs={!!faces} />)}
-      {arriving && !text && <ActivityIndicator style={styles.wait} accessibilityLabel="Answering" />}
+      {pieces.map((b, i) => <Piece key={key(i)} code={b.code} text={b.text} theirs={!!faces} who={i ? undefined : name} />)}
+      {arriving && !text && <ActivityIndicator style={styles.wait} accessibilityLabel={faces ? sayable(`${name} is answering`) : 'Answering'} />}
     </>
   );
   return (
@@ -79,11 +82,13 @@ export function Arriving({ thread }: { thread: number }) {
   return live && <Answer text={live.text} thinking={live.thinking} by={live.by} arriving />;
 }
 
-const Piece = memo(function Piece({ code, text, theirs }: Block & { theirs: boolean }) {
+/** `who`: VoiceOver says whose it is. The first piece of an answer has that; the rest follow it. */
+const Piece = memo(function Piece({ code, text, theirs, who }: Block & { theirs: boolean, who?: string }) {
   const styles = useStyles();
-  if (code) return <View style={styles.code}><Text style={styles.codeText} selectable>{text}</Text></View>;
+  const label = who && saidBy(who, text);
+  if (code) return <View style={styles.code}><Text style={styles.codeText} selectable accessibilityLabel={label}>{text}</Text></View>;
   return (
-    <Text style={[styles.words, theirs && styles.theirWords]} selectable>
+    <Text style={[styles.words, theirs && styles.theirWords]} selectable accessibilityLabel={label}>
       {spans(text).map((s, i) => (s.bold ? <Text key={i} style={styles.bold}>{s.text}</Text> : s.text))}
     </Text>
   );

@@ -442,6 +442,7 @@ class StoppedTests(Base):
         self.assertEqual(proc.returncode, 0, read(said))
         self.assertFalse(os.path.exists(told))
         self.assertEqual(len(started()), 1)
+        self.assertEqual(os.listdir(os.path.join(self.home, "jobs")), [])
         self.assertTrue(wait_until(lambda: not self.alive(started()[0]), 3), "the script was left running")
 
 
@@ -566,6 +567,21 @@ class MindsTests(Base):
             self.assertEqual(self.run_cli(ctx, "minds", "add", "--name", name, "--url", "http://127.0.0.1:9", "--think", "t"), 1, name)
             self.assertIn("can't be named", ctx.text)
         self.assertEqual(config.load(self.cfg_path).minds, [])
+
+    def test_a_name_that_is_not_words_is_a_settings_file_that_cannot_be_read(self):
+        for name in (7, None, ["Alpha"], {}):
+            self.setup_ok([config.Mind("Alpha", "http://127.0.0.1:9", "alpha-key-not-real", think="a")])
+            with open(self.cfg_path) as f:
+                data = json.load(f)
+            data["minds"][0]["name"] = name
+            with open(self.cfg_path, "w") as f:
+                json.dump(data, f)
+            ctx = self.ctx()
+            self.assertEqual(self.run_cli(ctx, "serve"), 1, name)
+            self.assertIn("can't be read", ctx.text)
+            ctx = self.ctx({"address": self.tiiny.url}, [standin.KEY])
+            self.assertEqual(self.run_cli(ctx, "setup"), 0, name)
+            self.assertIn("can't be read", ctx.text)
 
     def test_one_so_named_by_hand_is_a_sentence(self):
         self.setup_ok([config.Mind("Alpha", "http://127.0.0.1:9", "alpha-key-not-real", think="a")])
