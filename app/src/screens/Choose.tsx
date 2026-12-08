@@ -70,7 +70,7 @@ const Cell = memo(function Cell({ daemon, chosen, onChoose }: { daemon: Daemon, 
       onPress={() => onChoose(daemon)} style={({ pressed }) => [styles.cell, chosen && styles.chosen, pressed && styles.pressed]}
     >
       <Sprite daemon={daemon} size={PICTURE} />
-      <Text style={styles.name} numberOfLines={1} adjustsFontSizeToFit>{daemon.name}</Text>
+      <Text style={styles.name} numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.1}>{daemon.name}</Text>
     </Pressable>
   );
 });

@@ -16,6 +16,8 @@ python3 -m tiinygate settings
 The page opens in your browser. (On Windows, type `py -m tiinygate settings`.) If you restart the gateway, run `settings`
 again: the old page stops working, on purpose.
 
+![The commands page](../pictures/commands.png)
+
 ## Make one
 
 Press **Add a command**, and fill in:

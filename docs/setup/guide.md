@@ -22,7 +22,7 @@ If you only want to look around first, skip to [Try it without a Tiiny](#try-it-
   (on Windows, Command Prompt or PowerShell) and type `python3 --version`. On Windows the command may be `py` instead of
   `python3`; use whichever answers. If neither does, install Python from python.org first.
 - Nothing else to install: the gateway uses only what Python comes with.
-- An iPhone with the app (not published yet; see the [README](../../README.md)).
+- An iPhone with iOS 16.4 or newer, and the app (not in the App Store; the [README](../../README.md#build-the-app-yourself) says how to build it).
 - One way to give your home computer a public `https` address. Step 4 has two choices: no domain name needed, or your own.
 
 Commands below are written `python3 -m tiinygate ...`. **On Windows, type `py -m tiinygate ...` instead** (the program's
@@ -118,6 +118,8 @@ It prints a code like `7EZU-K2XC`. It is good for **10 minutes and one phone**.
 
 **iPhone**: open the app, type your public address and the code.
 
+<img src="../pictures/connect.png" alt="The app's first screen, asking for an address and a pairing code" width="260">
+
 The app trades the code for a key of its own, kept on that phone. The gateway keeps only a scrambled copy. To see who
 is paired:
 
@@ -153,7 +155,7 @@ python3 -m tiinygate minds test       # ask each whether it answers
 python3 -m tiinygate minds remove NAME
 ```
 
-A mind cannot be named `tiiny`. The kinds are `openai` (any service that speaks the usual chat way), `acestep` (makes
+A mind cannot be named `tiiny` or `phone`. The kinds are `openai` (any service that speaks the usual chat way), `acestep` (makes
 whole songs) and `singing`.
 
 ## 7. Start at login (home computer)
@@ -259,8 +261,8 @@ Plainly, so you can decide:
 - **Your Tiiny's key stays on the home computer.** Phones never see it. They hold keys of their own, which you can
   cancel one by one.
 - **Your words are not kept by the gateway.** It writes one short line per request (what was asked for and how it
-  went), never a key or any message text. Answers and songs pass through; finished songs are kept for a short while
-  in the settings folder so the app can fetch them.
+  went), never a key or any message text. Answers and songs pass through; finished songs, videos and what commands made are
+  kept for six hours in the settings folder so the app can fetch them. [PRIVACY.md](../../PRIVACY.md) has the rest.
 - **The tunnel's company carries your traffic.** With Cloudflare it passes through their servers. Read each company's own
   privacy page if that matters to you.
 - **It is a small program written by one person and not checked by outside experts.** Run it on a computer you trust,

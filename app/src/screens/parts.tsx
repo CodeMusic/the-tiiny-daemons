@@ -181,7 +181,7 @@ const useStyles = themed((colour) => StyleSheet.create({
   },
   tall: { minHeight: 120, maxHeight: 260, lineHeight: 22 },
   wrong: { borderColor: colour.bad },
-  button: { minHeight: 50, borderRadius: 14, paddingHorizontal: 16, flexDirection: 'row', gap: 10, alignItems: 'center', justifyContent: 'center' },
+  button: { minHeight: 50, borderRadius: 14, paddingHorizontal: 16, paddingVertical: 12, flexDirection: 'row', gap: 10, alignItems: 'center', justifyContent: 'center' },
   filled: { backgroundColor: colour.tint },
   faded: { opacity: 0.5 },
   buttonText: { fontSize: 17, fontWeight: '600', color: colour.onTint, flexShrink: 1, textAlign: 'center' },
