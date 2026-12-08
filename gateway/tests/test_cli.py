@@ -13,6 +13,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import support  # noqa: F401
 from tiinygate import cli, config, standin
+
+REAL_DEFAULT = cli.LOCAL_CLOUD  # read before any test can change it
 from tiinygate.phones import Phones
 
 LOCAL_KEY = "local-cloud-key-not-real"
@@ -96,6 +98,9 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
+        # No Context made in a test can reach the real local cloud, even one made without FakeCtx.
+        self.addCleanup(setattr, cli, "LOCAL_CLOUD", cli.LOCAL_CLOUD)
+        cli.LOCAL_CLOUD = free_url()
         self.home = os.path.join(self.tmp.name, "home")
         self.tiiny = standin.start()
         self.addCleanup(self.tiiny.stop)
@@ -352,6 +357,31 @@ class PairTests(Base):
         ctx = self.ctx()
         self.assertEqual(self.run_cli(ctx, "phones"), 1)
         self.assertIn("can't be read", ctx.text)
+        self.assertIn("Delete", ctx.text)  # the remedy for this file: delete it and pair again
+        self.assertIn("phones.json", ctx.text)
+        self.assertIn("pair", ctx.text)
+        self.assertNotIn("setup", ctx.text, "setup never touches the phones file")
+
+    def test_unreadable_settings_remedy_is_setup(self):
+        os.makedirs(self.home)
+        with open(self.cfg_path, "w") as f:
+            f.write("{ nope")
+        ctx = self.ctx()
+        self.assertEqual(self.run_cli(ctx, "serve"), 1)
+        self.assertIn("setup", ctx.text)
+        self.assertNotIn("Delete", ctx.text)
+
+    def test_hints_name_a_command_that_exists_on_the_platform(self):
+        for platform, want, unwanted in (("win32", "py -m tiinygate pair", "python3"), ("darwin", "python3 -m tiinygate pair", "py -m")):
+            ctx = self.ctx()
+            ctx.platform = platform
+            self.run_cli(ctx, "phones")
+            self.assertIn(want, ctx.text)
+            self.assertNotIn(unwanted, ctx.text)
+        ctx = self.ctx()
+        ctx.platform = "win32"
+        self.run_cli(ctx, "serve")
+        self.assertIn("py -m tiinygate setup", ctx.text)
 
 
 class MindsTests(Base):
@@ -449,6 +479,16 @@ class MindsTests(Base):
         ctx = self.ctx()
         self.assertEqual(self.run_cli(ctx, "minds", "remove", "dead"), 0)
         self.assertEqual([m.name for m in config.load(self.cfg_path).minds], ["Alpha"])
+
+    def test_a_name_with_spaces_works_quoted_or_not(self):
+        self.setup_ok([config.Mind("DAEMONS home", free_url(), "k", think="t")])
+        for argv in (("minds", "test", "DAEMONS home"), ("minds", "test", "DAEMONS", "home")):
+            ctx = self.ctx()
+            self.run_cli(ctx, *argv)
+            self.assertIn("DAEMONS home did not answer", ctx.text)
+        ctx = self.ctx()
+        self.assertEqual(self.run_cli(ctx, "minds", "remove", "daemons", "HOME"), 0, ctx.text)
+        self.assertEqual(config.load(self.cfg_path).minds, [])
 
     def test_minds_before_setup_says_to_set_up(self):
         ctx = self.ctx()
@@ -582,7 +622,9 @@ class HomeTests(Base):
 
     def test_the_local_cloud_address_can_be_pointed_elsewhere_by_the_environment(self):
         self.assertEqual(cli.Context(env={"TIINY_DAEMONS_LOCAL_CLOUD": "http://127.0.0.1:1"}).local_cloud, "http://127.0.0.1:1")
-        self.assertEqual(cli.Context(env={}).local_cloud, "http://127.0.0.1:4000")
+        self.assertEqual(REAL_DEFAULT, "http://127.0.0.1:4000")
+        self.assertEqual(cli.Context(env={}).local_cloud, cli.LOCAL_CLOUD)
+        self.assertNotEqual(cli.LOCAL_CLOUD, REAL_DEFAULT, "tests must never be able to reach the real default")
 
     def test_no_command_shows_the_list(self):
         ctx = self.ctx()

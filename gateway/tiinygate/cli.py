@@ -21,7 +21,12 @@ from .jobs import Jobs
 from .phones import CODE_LIFETIME, Phones
 from .server import make
 
-CMD = "python3 -m tiinygate"
+
+def cmd_of(platform: str) -> str:
+    """How a person starts the gateway's program: Windows has the `py` launcher, where `python3` often does not exist."""
+    return "py -m tiinygate" if platform == "win32" else "python3 -m tiinygate"
+
+
 HOME_ENV = "TIINY_DAEMONS_HOME"
 LOCAL_CLOUD = "http://127.0.0.1:4000"
 LOCAL_CLOUD_NAME = "DAEMONS home"
@@ -97,19 +102,27 @@ def yes(text: str) -> bool:
 
 
 @contextlib.contextmanager
-def readable(path: str, what: str):
-    """Turn a file that is there but unusable into a sentence."""
+def readable(path: str, what: str, remedy: str):
+    """Turn a file that is there but unusable into a sentence that says what to do about it."""
     try:
         yield
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        raise Fail("%s (%s) can't be read. Run `%s setup` again to make it fresh, or put back a copy." % (what, path, CMD)) from None
+        raise Fail("%s (%s) can't be read. %s" % (what, path, remedy)) from None
 
 
-def load_config(home: str) -> Config:
+def settings_remedy(ctx: Context) -> str:
+    return "Run `%s setup` again to make it fresh, or put back a copy." % cmd_of(ctx.platform)
+
+
+def phones_remedy(path: str, ctx: Context) -> str:
+    return "Delete %s, then make new codes with `%s pair`; phones will need pairing again." % (path, cmd_of(ctx.platform))
+
+
+def load_config(home: str, ctx: Context) -> Config:
     path = os.path.join(home, "config.json")
     if not os.path.exists(path):
-        raise Fail("The gateway isn't set up yet. Run `%s setup` first." % CMD)
-    with readable(path, "The settings file"):
+        raise Fail("The gateway isn't set up yet. Run `%s setup` first." % cmd_of(ctx.platform))
+    with readable(path, "The settings file", settings_remedy(ctx)):
         return config.load(path)
 
 
@@ -185,8 +198,8 @@ def cmd_setup(args, ctx: Context) -> int:
     offer_local_cloud(cfg, ctx)
     save_config(home, cfg)
     ctx.out("Saved in %s (only you can read it)." % home)
-    ctx.out("Next: `%s serve` to start the gateway, then `%s pair` for a code to type into the app." % (CMD, CMD))
-    ctx.out("Other minds the gateway can fall back to: `%s minds add`." % CMD)
+    ctx.out("Next: `%s serve` to start the gateway, then `%s pair` for a code to type into the app." % (cmd_of(ctx.platform), cmd_of(ctx.platform)))
+    ctx.out("Other minds the gateway can fall back to: `%s minds add`." % cmd_of(ctx.platform))
     return 0
 
 
@@ -204,7 +217,7 @@ def offer_local_cloud(cfg: Config, ctx: Context) -> None:
         cfg.minds.append(mind)
         ctx.out("Added the local cloud as \"%s\"." % LOCAL_CLOUD_NAME)
     else:
-        ctx.out("The local cloud did not accept that key, so it was not added. You can try again with `%s minds add`." % CMD)
+        ctx.out("The local cloud did not accept that key, so it was not added. You can try again with `%s minds add`." % cmd_of(ctx.platform))
 
 
 # ---- serve and demo ----
@@ -235,11 +248,11 @@ def run_gateway(cfg: Config, phones: Phones, jobs: Jobs, ctx: Context, lines: Li
 
 def cmd_serve(args, ctx: Context) -> int:
     home = home_of(args, ctx)
-    cfg = load_config(home)
+    cfg = load_config(home, ctx)
     if args.port is not None:
         cfg.port = args.port
     phones = phones_of(home)
-    with readable(phones.path, "The phones file"):
+    with readable(phones.path, "The phones file", phones_remedy(phones.path, ctx)):
         count = len(phones.list())
     lines = ["%d phone%s paired." % (count, "" if count == 1 else "s")]
     kind, extra = check_tiiny(cfg.tiiny_url, cfg.tiiny_key)
@@ -275,7 +288,7 @@ def show_code(code: str) -> str:
 def cmd_pair(args, ctx: Context) -> int:
     phones = phones_of(home_of(args, ctx))
     kind = "chat" if args.chat_only else "owner"
-    with readable(phones.path, "The phones file"):
+    with readable(phones.path, "The phones file", phones_remedy(phones.path, ctx)):
         code = phones.code(kind)
     ctx.out("Pairing code: %s" % show_code(code))
     ctx.out("Good for %d minutes and one phone. It makes %s." % (
@@ -286,25 +299,25 @@ def cmd_pair(args, ctx: Context) -> int:
 
 def cmd_phones(args, ctx: Context) -> int:
     phones = phones_of(home_of(args, ctx))
-    with readable(phones.path, "The phones file"):
+    with readable(phones.path, "The phones file", phones_remedy(phones.path, ctx)):
         found = phones.list()
     if not found:
-        ctx.out("No phones are paired yet. Make a code with `%s pair`." % CMD)
+        ctx.out("No phones are paired yet. Make a code with `%s pair`." % cmd_of(ctx.platform))
         return 0
     for p in found:
         ctx.out("%s  (%s, paired %s)" % (p.name, "owner" if p.kind == "owner" else "chat only",
                                          time.strftime("%Y-%m-%d", time.localtime(p.paired_at))))
-    ctx.out("To remove one: `%s revoke NAME`." % CMD)
+    ctx.out("To remove one: `%s revoke NAME`." % cmd_of(ctx.platform))
     return 0
 
 
 def cmd_revoke(args, ctx: Context) -> int:
     name = " ".join(args.name)
     phones = phones_of(home_of(args, ctx))
-    with readable(phones.path, "The phones file"):
+    with readable(phones.path, "The phones file", phones_remedy(phones.path, ctx)):
         gone = phones.revoke(name)
     if not gone:
-        raise Fail("No phone named %s. `%s phones` lists them." % (name, CMD))
+        raise Fail("No phone named %s. `%s phones` lists them." % (name, cmd_of(ctx.platform)))
     ctx.out("%s can no longer use the gateway." % name)
     return 0
 
@@ -316,11 +329,11 @@ def find_mind(cfg: Config, name: str) -> Optional[Mind]:
 
 def cmd_minds(args, ctx: Context) -> int:
     home = home_of(args, ctx)
-    cfg = load_config(home)
+    cfg = load_config(home, ctx)
     action = getattr(args, "action", None) or "list"
     if action == "list":
         if not cfg.minds:
-            ctx.out("No other minds are set up. The Tiiny answers alone. Add one with `%s minds add`." % CMD)
+            ctx.out("No other minds are set up. The Tiiny answers alone. Add one with `%s minds add`." % cmd_of(ctx.platform))
         for m in cfg.minds:
             models = ", ".join("%s=%s" % (k, getattr(m, k)) for k in ("think", "quick", "speak") if getattr(m, k))
             ctx.out("%s  %s  %s  %s%s" % (m.name, m.kind, m.url, "leaves home" if m.leaves_home else "stays home",
@@ -329,9 +342,10 @@ def cmd_minds(args, ctx: Context) -> int:
     if action == "add":
         return add_mind(args, ctx, home, cfg)
     if action == "test":
-        chosen = [find_mind(cfg, args.name)] if args.name else list(cfg.minds)
+        name = " ".join(args.name)  # a name with spaces works quoted or not, as `revoke` does
+        chosen = [find_mind(cfg, name)] if name else list(cfg.minds)
         if None in chosen:
-            raise Fail("No mind named %s. `%s minds` lists them." % (args.name, CMD))
+            raise Fail("No mind named %s. `%s minds` lists them." % (name, cmd_of(ctx.platform)))
         if not chosen:
             ctx.out("No other minds are set up, so there is nothing to test.")
         bad = 0
@@ -341,9 +355,10 @@ def cmd_minds(args, ctx: Context) -> int:
             ctx.out("%s %s." % (m.name, "answered" if ok else "did not answer (check its address and key)"))
         return 1 if bad else 0
     if action == "remove":
-        m = find_mind(cfg, args.name)
+        name = " ".join(args.name)
+        m = find_mind(cfg, name)
         if m is None:
-            raise Fail("No mind named %s. `%s minds` lists them." % (args.name, CMD))
+            raise Fail("No mind named %s. `%s minds` lists them." % (name, cmd_of(ctx.platform)))
         cfg.minds.remove(m)
         save_config(home, cfg)
         ctx.out("Removed %s." % m.name)
@@ -382,7 +397,7 @@ def add_mind(args, ctx: Context, home: str, cfg: Config) -> int:
     if minds.quick_check(mind, timeout=5):
         ctx.out("Added %s, and it answered." % name)
     else:
-        ctx.out("Added %s, but it did not answer just now. Check its address and key; `%s minds test %s` tries again." % (name, CMD, name))
+        ctx.out("Added %s, but it did not answer just now. Check its address and key; `%s minds test \"%s\"` tries again." % (name, cmd_of(ctx.platform), name))
     return 0
 
 
@@ -395,7 +410,7 @@ def cmd_login(args, ctx: Context) -> int:
     try:
         service = login.plan(ctx.platform, folder, ctx.python, home, workdir, uid)
     except ValueError:
-        raise Fail("I don't know how to start things at login on %s. Run `%s serve` yourself when you want it." % (ctx.platform, CMD)) from None
+        raise Fail("I don't know how to start things at login on %s. Run `%s serve` yourself when you want it." % (ctx.platform, cmd_of(ctx.platform))) from None
     try:
         os.makedirs(folder, exist_ok=True)
         with open(service.path, "wb") as f:
@@ -415,9 +430,9 @@ def cmd_login(args, ctx: Context) -> int:
 
 
 # ---- the parser ----
-def build_parser() -> argparse.ArgumentParser:
+def build_parser(platform: str = sys.platform) -> argparse.ArgumentParser:
     top = argparse.ArgumentParser(
-        prog="python3 -m tiinygate", allow_abbrev=False,
+        prog=cmd_of(platform), allow_abbrev=False,
         description="The Tiiny Daemons gateway (unofficial). Add --home FOLDER to any command to keep its files somewhere "
                     "other than ~/.tiiny-daemons (or set %s)." % HOME_ENV)
     sub = top.add_subparsers(dest="command")
@@ -439,8 +454,8 @@ def build_parser() -> argparse.ArgumentParser:
     add.add_argument("--speak")
     add.add_argument("--leaves-home", action="store_true")
     add.add_argument("--stays-home", action="store_true")
-    ms.add_parser("test", help="ask one (or all) whether it answers").add_argument("name", nargs="?")
-    ms.add_parser("remove", help="forget one").add_argument("name")
+    ms.add_parser("test", help="ask one (or all) whether it answers").add_argument("name", nargs="*")
+    ms.add_parser("remove", help="forget one").add_argument("name", nargs="+")
     sub.add_parser("start-at-login", help="start the gateway when you log in").add_argument("--folder", help=argparse.SUPPRESS)
     sub.add_parser("demo", help="try the app with a pretend Tiiny").add_argument("--port", type=int, default=config.DEFAULT_PORT)
     return top
@@ -452,7 +467,7 @@ def main(argv: Optional[List[str]] = None, ctx: Optional[Context] = None) -> int
     pre = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     pre.add_argument("--home")
     known, rest = pre.parse_known_args(argv)
-    parser = build_parser()
+    parser = build_parser(ctx.platform)
     args = parser.parse_args(rest)
     args.home = known.home
     if not args.command:

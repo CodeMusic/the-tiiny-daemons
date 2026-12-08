@@ -258,7 +258,7 @@ class Falling(harness.Home):
     def test_the_log_names_who_answered_and_holds_no_key_or_words(self):
         self.tiiny.refuse = (503, {"error": "busy"})
         self.chat(messages=[{"role": "user", "content": "purple-zebra-secret-words"}])
-        text = "\n".join(self.log)
+        text = "\n".join(self.logged(1))
         self.assertEqual(len(self.log), 1, self.log)
         self.assertIn("via=Alpha", text)
         for secret in (ALPHA_KEY, BETA_KEY, standin.KEY, self.key, "purple-zebra-secret-words", "Hello"):
@@ -359,7 +359,7 @@ class Speaking(harness.Home):
     def test_the_log_names_who_spoke_and_holds_no_words(self):
         self.tiiny.speech_refuse = (503, {"error": "busy"})
         self.speak(input="purple-zebra-secret-words")
-        text = "\n".join(self.log)
+        text = "\n".join(self.logged(1))
         self.assertIn("via=Alpha", text)
         for secret in (ALPHA_KEY, standin.KEY, self.key, "purple-zebra-secret-words"):
             self.assertNotIn(secret, text)
@@ -452,7 +452,7 @@ class FixRound1(harness.Home):
         self.assertEqual((status, h["x-mind"]), (200, "Beta"))
         self.assertLess(time.monotonic() - t0, 1.5)  # not the 20 s of a silent one
         self.assertEqual(err.getvalue(), "")
-        self.assertNotIn("SECRET", "\n".join(self.log))
+        self.assertNotIn("SECRET", "\n".join(self.logged(1)))
 
     def test_ask_turns_a_bad_key_or_url_into_an_upstream_error_without_the_key(self):
         for base, key in (("http://127.0.0.1:9", "bad\nkey-SECRET"), ("http://127.0.0.1:99999x", "key-SECRET"),

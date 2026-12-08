@@ -64,6 +64,20 @@ class Door(unittest.TestCase):
         status, data = self.call(*a, **k)
         return status, json.loads(data)
 
+    def wait_for(self, what, timeout=5):
+        end = time.time() + timeout
+        while not what() and time.time() < end:
+            time.sleep(0.02)
+        return what()
+
+    def logged(self, n, timeout=5):
+        """The log once it holds n lines: the gateway writes a request's line just after the reply is finished, so a
+        test that has read a reply must wait for the line rather than assume it is there."""
+        end = time.time() + timeout
+        while len(self.log) < n and time.time() < end:
+            time.sleep(0.02)
+        return list(self.log)
+
 
 class OpenRoutes(Door):
     def test_health(self):
@@ -121,7 +135,7 @@ class Keys(Door):
         self.assertEqual(status, 503)
         self.assertEqual(self.call("POST", "/pair", {"code": "ABCDEFGH", "name": "x"})[0], 503)
         self.assertEqual(self.jcall("GET", "/health")[0], 200)
-        text = "\n".join(self.log)
+        text = "\n".join(self.logged(4))
         self.assertIn("phones unreadable", text)
         self.assertNotIn(self.owner_key, text)
         self.assertEqual(self.tiiny.requests, [])
@@ -140,6 +154,7 @@ class Refused(Door):
 
     def test_unlisted_paths_are_not_logged(self):
         self.call("GET", "/secret-%s" % "zebra", key=self.owner_key)
+        self.assertEqual(len(self.logged(1)), 1)
         self.assertNotIn("zebra", "\n".join(self.log))
 
 
@@ -329,7 +344,7 @@ class Log(Door):
         self.call("POST", "/pair", {"code": "WRONGWRO", "name": "Zed-Name"})
         self.call("GET", "/status?key=%s" % self.chat_key, key=self.chat_key)
         self.call("GET", "/tiiny/models", key=self.owner_key)
-        text = "\n".join(self.log)
+        text = "\n".join(self.logged(4))
         self.assertEqual(len(self.log), 4, self.log)  # one line a request
         for secret in (words, self.chat_key, self.owner_key, standin.KEY, "Zed-Name", "WRONGWRO", "Hello"):
             self.assertNotIn(secret, text)
@@ -343,12 +358,6 @@ class FixRound1(Door):
                   headers={"Authorization": "Bearer " + self.chat_key})
         c.my_sock = c.sock  # getresponse() lets go of it when the answer will close the connection
         return c, c.getresponse()
-
-    def wait_for(self, what, timeout=5):
-        end = time.time() + timeout
-        while not what() and time.time() < end:
-            time.sleep(0.02)
-        return what()
 
     # 1
     def test_joined_answer_is_kept_warm_while_tokens_flow(self):
@@ -392,7 +401,7 @@ class FixRound1(Door):
         body = r.read()
         self.assertIn(b'"error"', body)
         self.assertNotIn(b"[DONE]", body)
-        self.assertTrue(any("cut off" in l for l in self.log), self.log)
+        self.assertTrue(self.wait_for(lambda: any("cut off" in l for l in self.log)), self.log)
 
     def test_cut_off_joined_answer_is_an_error_not_a_stop(self):
         self.tiiny.pieces, self.tiiny.die_after = ["x", "x", "x", "x"], 3
@@ -400,7 +409,7 @@ class FixRound1(Door):
         got = json.loads(r.read())
         self.assertIn("error", got)
         self.assertNotIn("stop", json.dumps(got))
-        self.assertTrue(any("cut off" in l for l in self.log), self.log)
+        self.assertTrue(self.wait_for(lambda: any("cut off" in l for l in self.log)), self.log)
 
     def test_clean_end_with_no_finish_is_a_cut_off_too(self):
         self.tiiny.no_finish = True

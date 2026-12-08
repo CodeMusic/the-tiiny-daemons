@@ -82,6 +82,12 @@ class Home(unittest.TestCase):
         body.update(req)
         return self.ask("POST", "/v1/audio/speech", body, headers)
 
+    def logged(self, n, timeout=5):
+        """The log once it holds n lines: the gateway writes a request's line just after the reply is finished, so a
+        test that has read a reply must wait for the line rather than assume it is there."""
+        self.wait_for(lambda: len(self.log) >= n, timeout)
+        return list(self.log)
+
     def wait_for(self, what, timeout=5):
         end = time.time() + timeout
         while not what() and time.time() < end:

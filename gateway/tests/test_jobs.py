@@ -351,7 +351,7 @@ class Songs(harness.Home):
     def test_the_log_holds_no_words_or_keys_for_a_song(self):
         self.tiiny.music = b"RIFF-tiiny-song"
         self.finish(self.song(lyrics="purple-zebra-secret-words"))
-        text = "\n".join(self.log)
+        text = "\n".join(self.logged(2))
         for secret in ("purple-zebra-secret-words", self.key, standin.KEY, base64.b64encode(MELODY).decode()):
             self.assertNotIn(secret, text)
 

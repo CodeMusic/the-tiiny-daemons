@@ -25,21 +25,31 @@ If you only want to look around first, skip to [Try it without a Tiiny](#try-it-
 - An iPhone with the app (not published yet; see the [README](../../README.md)).
 - One way to give your home computer a public `https` address. Step 4 has two choices: no domain name needed, or your own.
 
-Commands below are written `python3 -m tiinygate ...`. Type them in a terminal **in the `gateway` folder** of this
-project (`cd` into it first).
+Commands below are written `python3 -m tiinygate ...`. **On Windows, type `py -m tiinygate ...` instead** (the program's
+own messages say the right one for your system). Type them in a terminal **in the `gateway` folder** of this project
+(`cd` into it first).
 
 ## 1. Get the gateway (home computer)
 
-Download this project (the green Code button on its GitHub page, then Download ZIP; unpack it) or, if you use git:
+Either use git:
 
 ```
 git clone https://github.com/CodeMusic/the-tiiny-daemons.git
 ```
 
-Then open a terminal in the project's `gateway` folder:
+or download the ZIP (the green Code button on the project's GitHub page, then Download ZIP) and unpack it. A ZIP
+unpacks to a folder called `the-tiiny-daemons-main`; a git clone makes `the-tiiny-daemons`.
+
+Then open a terminal in the project's `gateway` folder. After a git clone:
 
 ```
 cd the-tiiny-daemons/gateway
+```
+
+After the ZIP:
+
+```
+cd the-tiiny-daemons-main/gateway
 ```
 
 ## 2. Find your Tiiny's address and key
@@ -153,7 +163,16 @@ python3 -m tiinygate start-at-login
 ```
 
 It writes the file your system needs, says where, and prints **one command** that turns it on. Run that command. (It
-also offers to run it for you; the default is no.) The file holds no key.
+also offers to run it for you; the default is no.) The file holds no key. What it writes, where, and the command, for each
+system:
+
+| System | File it writes | The command that turns it on |
+|---|---|---|
+| Mac (launchd) | `~/Library/LaunchAgents/com.tiiny-daemons.gateway.plist` | `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.tiiny-daemons.gateway.plist` |
+| Linux (systemd, your user) | `~/.config/systemd/user/tiiny-daemons.service` | `systemctl --user enable --now ~/.config/systemd/user/tiiny-daemons.service` |
+| Windows (Task Scheduler) | `tiiny-daemons-task.xml` in the `.tiiny-daemons` folder in your user folder | `schtasks /Create /TN "Tiiny Daemons gateway" /XML "%USERPROFILE%\.tiiny-daemons\tiiny-daemons-task.xml" /F` |
+
+The tool prints the command with the real path filled in; copy that one.
 
 The same goes for your tunnel: Tailscale and Cloudflare each have their own way to stay on after a restart, in
 [tunnels.md](tunnels.md).
@@ -185,8 +204,27 @@ Ctrl+C. Point your tunnel at the port it prints (step 4), then pair the app as i
 Do these in any order; each is independent.
 
 1. **Stop the gateway**: Ctrl+C in its window.
-2. **Stop it starting at login**: `start-at-login` printed the way to undo it when you ran it (a command, then deleting
-   the file). Run those.
+2. **Stop it starting at login** (only if you did step 7). On a **Mac**:
+
+   ```
+   launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/com.tiiny-daemons.gateway.plist
+   rm ~/Library/LaunchAgents/com.tiiny-daemons.gateway.plist
+   ```
+
+   On **Linux**:
+
+   ```
+   systemctl --user disable --now tiiny-daemons.service
+   rm ~/.config/systemd/user/tiiny-daemons.service
+   ```
+
+   On **Windows** (Command Prompt):
+
+   ```
+   schtasks /Delete /TN "Tiiny Daemons gateway" /F
+   ```
+
+   (The file it wrote goes with the `.tiiny-daemons` folder in step 4.)
 3. **Close the tunnel**: see the end of [tunnels.md](tunnels.md).
 4. **Forget your settings and phones**: delete the folder `.tiiny-daemons` in your home folder. That removes the saved
    key and every pairing. (Delete the project folder too if you like.)
