@@ -21,7 +21,7 @@ export function Page({ children }: { children: ReactNode }) {
 
 export function Title({ children }: { children: ReactNode }) {
   const styles = useStyles();
-  return <Text style={styles.title} accessibilityRole="header">{children}</Text>;
+  return <Text style={styles.title} maxFontSizeMultiplier={1.5} accessibilityRole="header">{children}</Text>;
 }
 
 export function Words({ children }: { children: ReactNode }) {
@@ -93,8 +93,10 @@ export function Rows({ rows }: { rows: { name: string, note?: string, good?: boo
     <View style={styles.card}>
       {rows.map((r, i) => (
         <View key={r.name} style={[styles.row, i > 0 && styles.rowLine]} accessible>
-          <Text style={styles.rowName}>{r.name}</Text>
-          {r.note && <Text style={[styles.rowNote, r.good && { color: colour.good }]}>{r.note}</Text>}
+          <View style={styles.rowBoth}>
+            <Text style={styles.rowName}>{r.name}</Text>
+            {r.note && <Text style={[styles.rowNote, r.good && { color: colour.good }]}>{r.note}</Text>}
+          </View>
         </View>
       ))}
     </View>
@@ -124,8 +126,10 @@ export function Line({ name, note, first, good, link, bad, onPress }: LineProps)
       accessibilityRole={onPress ? 'button' : 'text'} accessibilityLabel={note ? `${name}, ${note}` : name} disabled={!onPress} onPress={onPress}
       style={({ pressed }) => [styles.row, !first && styles.rowLine, pressed && styles.faded]}
     >
-      <Text style={[styles.rowName, link && styles.plainText, bad && { color: colour.bad }]}>{name}</Text>
-      {note && <Text style={[styles.rowNote, styles.rowEnd, good && { color: colour.good }]} numberOfLines={2}>{note}</Text>}
+      <View style={styles.rowBoth}>
+        <Text style={[styles.rowName, link && styles.plainText, bad && { color: colour.bad }]}>{name}</Text>
+        {note && <Text style={[styles.rowNote, good && { color: colour.good }]} numberOfLines={2}>{note}</Text>}
+      </View>
       {onPress && !link && <Text style={styles.rowMore}>{'›'}</Text>}
     </Pressable>
   );
@@ -188,14 +192,14 @@ const useStyles = themed((colour) => StyleSheet.create({
   noticeText: { fontSize: 15, lineHeight: 21, color: colour.text },
   row: { minHeight: 48, paddingHorizontal: 14, paddingVertical: 12, flexDirection: 'row', gap: 12, alignItems: 'center' },
   rowLine: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colour.line },
-  rowName: { fontSize: 17, color: colour.text, flex: 1 },
+  rowName: { fontSize: 17, color: colour.text, flexGrow: 1, flexShrink: 1 },
+  rowBoth: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 12, rowGap: 2 }, // the note under the name, where they don't fit
   rowTitle: { fontSize: 17, color: colour.text },
   rowWords: { flex: 1, gap: 2 },
-  rowEnd: { flexShrink: 1, textAlign: 'right' },
   rowMore: { fontSize: 20, color: colour.faint },
   section: { gap: 8 },
   heading: { fontSize: 20, fontWeight: '700', color: colour.text },
   bar: { height: 8, borderRadius: 4, overflow: 'hidden', backgroundColor: colour.fill },
   barIn: { height: 8, borderRadius: 4, backgroundColor: colour.tint },
-  rowNote: { fontSize: 15, color: colour.soft },
+  rowNote: { flexShrink: 1, fontSize: 15, color: colour.soft },
 }));

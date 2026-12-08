@@ -211,7 +211,7 @@ const clock = (at: number): string => new Date(at).toLocaleTimeString([], { hour
 
 const useStyles = themed((colour) => StyleSheet.create({
   full: { padding: 14, gap: 10 },
-  ends: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', gap: 12 },
+  ends: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'baseline', gap: 12 },
   model: { paddingHorizontal: 14, paddingVertical: 12, gap: 4 },
   line: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colour.line },
   name: { fontSize: 17, color: colour.text },

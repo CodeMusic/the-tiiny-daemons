@@ -102,8 +102,8 @@ export function DaemonChat({ daemon, onLeave, ...props }: ChatProps & { daemon: 
       <KeyboardAvoidingView behavior="padding" style={styles.all}>
         <View style={[styles.head, { paddingTop: top + 4 }]}>
           <Pressable style={({ pressed }) => [styles.back, pressed && styles.pressed]} accessibilityRole="button" accessibilityLabel={`${daemon.name}. Choose another daemon`} hitSlop={6} onPress={onLeave}>
-            <Text style={styles.arrow}>{'‹'}</Text>
-            <Text style={styles.name} maxFontSizeMultiplier={1.4}>{daemon.name}</Text>
+            <Text style={styles.arrow} maxFontSizeMultiplier={1.15}>{'‹'}</Text>
+            <Text style={styles.name} maxFontSizeMultiplier={1.15}>{daemon.name}</Text>
           </Pressable>
           {thread !== null && <SingButton daemon={daemon} onAsk={() => { void sing(null); }} />}
           <ModelButton end {...model} onPress={pickModel} />

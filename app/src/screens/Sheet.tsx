@@ -11,7 +11,7 @@ export function Sheet({ title, up, close = 'Done', onClose, children }: { title:
     <Modal visible={up} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
       <View style={styles.sheet}>
         <View style={styles.head}>
-          <Text style={styles.title} accessibilityRole="header">{title}</Text>
+          <Text style={styles.title} maxFontSizeMultiplier={1.5} accessibilityRole="header">{title}</Text>
           <Action label={close} onPress={onClose} />
         </View>
         {children}

@@ -26,7 +26,7 @@ export function SingButton({ daemon, onAsk }: { daemon: Daemon, onAsk?: () => vo
         {doing === 'singing' && <View style={styles.stop} />}
         {!doing && <Text style={styles.note} allowFontScaling={false}>{'♪'}</Text>}
       </View>
-      <Text style={styles.label} maxFontSizeMultiplier={1.4}>{doing ? 'Stop' : 'Sing'}</Text>
+      <Text style={styles.label} maxFontSizeMultiplier={onAsk ? 1.15 : 1.4}>{doing ? 'Stop' : 'Sing'}</Text>
     </Pressable>
   );
 }

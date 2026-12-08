@@ -2,24 +2,15 @@
 // small; and kept on this phone. It is never sent anywhere. Only its file name is kept in the settings: where an app's documents are
 // changes when it is updated.
 import { File, Paths } from 'expo-file-system';
-import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
-import { launchImageLibraryAsync } from 'expo-image-picker';
+import PhotoPick from '../../modules/photo-pick';
 
 const MOST = 400; // pixels, on its shorter side
 
 /** The new picture's file name, or null if none was chosen. */
 export async function choosePicture(): Promise<string | null> {
-  const { assets } = await launchImageLibraryAsync({ mediaTypes: 'images' });
-  const chosen = assets?.[0];
-  if (!chosen) return null;
-  const { uri, width, height } = chosen;
-  const work = ImageManipulator.manipulate(uri);
-  if (Math.min(width, height) > MOST) work.resize(width < height ? { width: MOST } : { height: MOST });
-  const small = await (await work.renderAsync()).saveAsync({ format: SaveFormat.JPEG, compress: 0.8 });
+  if (!PhotoPick) throw new Error('This app was built without its picture picker.');
   const name = `picture-${Date.now()}.jpg`; // a new name each time, or the old one would still be shown
-  await new File(small.uri).copy(new File(Paths.document, name));
-  for (const left of [small.uri, uri]) forget(new File(left));
-  return name;
+  return (await PhotoPick.pick(new File(Paths.document, name).uri, MOST)) ? name : null;
 }
 
 export const pictureUri = (name: string): string => new File(Paths.document, name).uri;

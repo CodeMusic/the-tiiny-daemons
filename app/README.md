@@ -41,6 +41,11 @@ xcrun simctl launch SIMULATOR-ID com.codemusic.tiinydaemons
 
 ## Worth knowing
 
+- The icon and the opening picture in `assets/` are drawn by `tools/draw_icon.py`; change that, not them.
+- `modules/photo-pick` picks the profile picture. Expo's own picker and image tools do too, but link the camera's code and a library that
+  comes without the privacy manifest Apple asks of it.
+- iOS never asks for photos or the microphone. Their texts are in app.json because Expo's file and audio code mention both, and Apple
+  refuses an upload without them.
 - `plugins/withScenes.js` is what lets the app start when built with the iOS 27 SDK.
 - `modules/pixels` draws a daemon's sprite sharp at any size (React Native's own picture smooths it). Like `phone-mind` it is native:
   after a change to it, build again.

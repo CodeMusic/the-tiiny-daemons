@@ -27,7 +27,7 @@ type Tab = (typeof TABS)[number];
 export function Tabs({ gateway, settings, onChange, onPairAgain }: Props) {
   const styles = useStyles();
   const [tab, setTab] = useState<Tab>('TALK');
-  const { bottom } = useSafeAreaInsets();
+  const { top, bottom } = useSafeAreaInsets();
 
   const home = useHome(gateway, tab);
   const commands = useCommands(gateway, home.status, settings.experiments);
@@ -49,6 +49,7 @@ export function Tabs({ gateway, settings, onChange, onPairAgain }: Props) {
   return (
     <View style={styles.all}>
       {TABS.map((t) => <View key={t} style={[styles.all, t !== tab && styles.away]}>{panes[t]}</View>)}
+      {tab !== 'TALK' && <View pointerEvents="none" style={[styles.clock, { height: top }]} />}
       <View style={[styles.bar, { paddingBottom: bottom }]} accessibilityRole="tablist">
         {TABS.map((t) => (
           <Pressable key={t} style={[styles.tab, t === tab && styles.over]} accessibilityRole="tab" accessibilityState={{ selected: t === tab }} onPress={() => go(t)}>
@@ -87,6 +88,7 @@ function DaemonTab({ onChange, ...talk }: ChatProps & Pick<Props, 'onChange'>) {
 const useStyles = themed((colour) => StyleSheet.create({
   all: { flex: 1 },
   away: { display: 'none' },
+  clock: { position: 'absolute', top: 0, left: 0, right: 0, backgroundColor: colour.page }, // or what is scrolled past shows behind the time
   bar: { flexDirection: 'row', backgroundColor: colour.card, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colour.line },
   tab: { flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderTopWidth: 2, borderTopColor: 'transparent' },
   over: { borderTopColor: colour.tint },

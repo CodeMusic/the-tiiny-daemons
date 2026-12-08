@@ -36,7 +36,7 @@ export function ProfileSheet({ up, profile, onChange, onClose }: Props) {
       <Page>
         <View style={styles.top}>
           <Picture name={profile.picture} person={profile.name} size={96} />
-          <View>
+          <View style={styles.beside}>
             <Action label={profile.picture ? 'Change picture' : 'Choose a picture'} off={choosing} onPress={choose} />
             {!!profile.picture && <Action bad label="Remove picture" off={choosing} onPress={() => setPicture('')} />}
           </View>
@@ -68,5 +68,6 @@ export function Picture({ name, person, size, quiet }: { name: string, person: s
 
 const useStyles = themed((colour) => StyleSheet.create({
   top: { flexDirection: 'row', alignItems: 'center', gap: 20 },
+  beside: { flex: 1, alignItems: 'flex-start' },
   none: { backgroundColor: colour.fill, alignItems: 'center', justifyContent: 'center' },
 }));

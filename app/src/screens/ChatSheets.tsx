@@ -46,7 +46,7 @@ export function ModelButton({ chosen, thinking, end, onPress }: ButtonProps) {
   const styles = useStyles();
   return (
     <Pressable style={[styles.model, end && styles.end]} accessibilityRole="button" accessibilityLabel={`Model: ${chosen.name || 'none'}`} onPress={onPress}>
-      <Text style={[styles.modelName, end && styles.small]} numberOfLines={1} maxFontSizeMultiplier={1.4}>{chosen.name || 'Model'} {'▾'}</Text>
+      <Text style={[styles.modelName, end && styles.small]} numberOfLines={1} maxFontSizeMultiplier={end ? 1.15 : 1.4}>{chosen.name || 'Model'} {'▾'}</Text>
       {thinking && <Text style={styles.modelNote} maxFontSizeMultiplier={1.4}>thinks first</Text>}
     </Pressable>
   );
