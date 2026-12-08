@@ -65,21 +65,24 @@ class Upstream:
 def ask(base: str, key: str, method: str, path: str, body: Optional[bytes] = None,
         timeout: float = 30, host: Optional[str] = None, content_type: str = "application/json", opened=None) -> Upstream:
     """Send method path to the Tiiny at base with the Tiiny's key; the reply is read as it arrives (see Upstream)."""
-    parts = urlsplit(base)
-    cls = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
-    conn = cls(parts.hostname, parts.port, timeout=timeout)
-    headers = {"Authorization": "Bearer " + key, "Accept": "*/*", "Accept-Encoding": "identity"}
-    if host:
-        headers["Host"] = host
-    if body is not None:
-        headers["Content-Type"] = content_type
-    try:
+    conn = None
+    try:  # a bad URL, port or key is a ValueError here; its text may hold the key, so it is never chained or shown
+        parts = urlsplit(base)
+        cls = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
+        conn = cls(parts.hostname, parts.port, timeout=timeout)
+        headers = {"Authorization": "Bearer " + key, "Accept": "*/*", "Accept-Encoding": "identity"}
+        if host:
+            headers["Host"] = host
+        if body is not None:
+            headers["Content-Type"] = content_type
         conn.request(method, path, body=body, headers=headers)
         sock = conn.sock
         if opened is not None:  # told of the socket while the reply is still awaited, so a caller can cut it short
             opened(sock)
         resp = conn.getresponse()
-    except (OSError, http.client.HTTPException) as e:
-        conn.close()
-        raise UpstreamError("ask: %s" % type(e).__name__)
+    except (OSError, http.client.HTTPException, ValueError) as e:
+        kind = type(e).__name__
+        if conn is not None:
+            conn.close()
+        raise UpstreamError("ask: %s" % kind) from None
     return Upstream(conn, resp, sock)

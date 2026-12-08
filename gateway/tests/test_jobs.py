@@ -281,6 +281,12 @@ class Songs(harness.Home):
     def jobs_owner(self):
         return self.phones.check(self.key).key_hash
 
+    def test_a_song_mind_with_a_malformed_key_is_a_failed_target_not_a_crash(self):
+        self.minds[2].key = "bad\nkey-SECRET"  # Ace
+        job, got = self.finish(self.song({"X-Allow": "world"}))
+        self.assertEqual((got["state"], got["error"]), ("failed", "no mind could make the song"))
+        self.assertNotIn("SECRET", json.dumps(got))
+
     def test_a_mind_that_leaves_home_needs_world(self):
         job, got = self.finish(self.song())  # default allow: home
         self.assertEqual(got["state"], "failed")

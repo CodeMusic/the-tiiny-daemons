@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import socket
 import threading
@@ -7,7 +9,7 @@ import unittest
 import harness
 import support  # noqa: F401
 from harness import ALPHA_KEY, BETA_KEY
-from tiinygate import minds, standin
+from tiinygate import minds, standin, upstream
 from tiinygate.config import Config, Mind
 
 
@@ -285,7 +287,7 @@ class Speaking(harness.Home):
         self.assertEqual(sent[1], "/v1/audio/speech")
         self.assertEqual(sent[2]["authorization"], "Bearer " + ALPHA_KEY)
         got = json.loads(sent[3])
-        self.assertEqual(got, {"model": "alpha-speak", "input": "hello there"})  # no voice recipe, no instructions
+        self.assertEqual(got, {"model": "alpha-speak", "input": "hello there", "voice": "alloy"})  # no recipe, no instructions
         self.assertNotIn(standin.KEY, json.dumps(sent[2]))
         self.speak(voice="nova", response_format="mp3", speed=1.2)
         self.assertEqual(json.loads(self.alpha.requests[1][3]),
@@ -365,6 +367,121 @@ class Speaking(harness.Home):
     def test_a_body_that_is_not_json_is_400(self):
         self.assertEqual(self.ask("POST", "/v1/audio/speech", b"nope")[0], 400)
         self.assertEqual(self.tiiny.requests, [])
+
+
+class FixRound1(harness.Home):
+    # ---- 1. the last target is committed to, not dropped ----
+    def test_a_last_target_that_holds_its_headers_is_committed_to_with_keepalives(self):
+        self.gate.commit_s, self.gate.keepalive_s = 0.3, 0.2
+        self.tiiny.head_quiet_s = 1.5  # accepts, then says nothing at all for longer than the commit wait
+        c = self.conn()
+        c.request("POST", "/v1/chat/completions", body=json.dumps({"stream": True, "messages": []}),
+                  headers={"Authorization": "Bearer " + self.key, "X-Allow": "tiiny"})
+        t0 = time.monotonic()
+        r = c.getresponse()
+        self.assertLess(time.monotonic() - t0, 1.0)  # headers are out before the Tiiny has answered
+        self.assertEqual((r.status, r.getheader("X-Mind")), (200, "tiiny"))
+        body = r.read()
+        self.assertIn(b": keep-alive", body)  # the gateway's own, while it waited
+        self.assertIn(b"Hel", body)
+        self.assertEqual(self.alpha.requests, [])
+
+    def test_a_refusal_after_committing_is_an_error_in_the_stream(self):
+        self.gate.commit_s = 0.3
+        self.tiiny.head_quiet_s = 0.8
+        self.tiiny.refuse = (503, {"error": {"message": "No suitable model is currently running."}})
+        status, h, body = self.chat({"X-Allow": "tiiny"})
+        self.assertEqual((status, h["x-mind"]), (200, "tiiny"))
+        self.assertIn(b'"error"', body)
+        self.assertIn(b"503", body)
+        self.assertNotIn(b"Hello", body)
+
+    def test_a_committed_wait_has_a_limit_of_its_own(self):
+        self.gate.commit_s, self.gate.wait_on_s = 0.3, 0.8
+        self.tiiny.head_quiet_s = 6
+        t0 = time.monotonic()
+        status, h, body = self.chat({"X-Allow": "tiiny"})
+        self.assertLess(time.monotonic() - t0, 3.5)
+        self.assertIn(b'"error"', body)
+
+    # ---- 2. out of time is not the same as last ----
+    def targets(self, *names_and_servers):
+        return [minds.Target(n, "openai", s.url, standin.KEY if s is self.tiiny else
+                             {id(self.alpha): harness.ALPHA_KEY, id(self.beta): harness.BETA_KEY}.get(id(s), "k"), "m")
+                for n, s in names_and_servers]
+
+    def test_a_target_out_of_time_that_refuses_fast_hands_on_to_the_next(self):
+        healthy = standin.start(key="k")
+        self.addCleanup(healthy.stop)
+        self.tiiny.gates[0] = threading.Event()  # the first is silent for its whole turn
+        self.addCleanup(self.tiiny.gates[0].set)
+        self.alpha.refuse = (503, {"error": "busy"})
+        self.beta.refuse = (503, {"error": "busy"})
+        targets = self.targets(("one", self.tiiny), ("two", self.alpha), ("three", self.beta), ("four", healthy))
+        target, stream = minds.run(targets, {"stream": True, "messages": []}, 0.3, budget_s=0.5, commit_s=0.3)
+        self.addCleanup(stream.close)
+        self.assertEqual(target.name, "four")
+        got = b""
+        while b"Hel" not in got:  # the last one is not scanned for words: its keep-alives come first
+            piece = stream.read()
+            self.assertTrue(piece)
+            got += piece
+        self.assertEqual(len(self.alpha.requests), 1)
+        self.assertEqual(len(self.beta.requests), 1)
+
+    def test_choosing_is_held_under_one_deadline(self):
+        self.alpha.gates[0] = threading.Event()  # every target is silent
+        self.addCleanup(self.alpha.gates[0].set)
+        targets = self.targets(*[("t%d" % i, self.alpha) for i in range(5)])
+        t0 = time.monotonic()
+        target, stream = minds.run(targets, {"stream": True, "messages": []}, 0.3, budget_s=0.5, commit_s=0.2,
+                                   final_s=1.0)
+        self.addCleanup(stream.close)
+        self.assertLess(time.monotonic() - t0, 1.5)  # 0.3 + 0.2: then the one in hand is committed to
+        self.assertEqual(target.name, "t1")
+
+    # ---- 3. a malformed key is a failed target, never a traceback ----
+    def test_a_key_with_a_newline_is_a_failed_target_not_a_traceback(self):
+        self.minds[0].key = "bad\nkey-SECRET"
+        self.tiiny.refuse = (503, {"error": "busy"})
+        err = io.StringIO()
+        t0 = time.monotonic()
+        with contextlib.redirect_stderr(err):
+            status, h, body = self.chat({"X-Allow": "world"})
+            time.sleep(0.3)
+        self.assertEqual((status, h["x-mind"]), (200, "Beta"))
+        self.assertLess(time.monotonic() - t0, 1.5)  # not the 20 s of a silent one
+        self.assertEqual(err.getvalue(), "")
+        self.assertNotIn("SECRET", "\n".join(self.log))
+
+    def test_ask_turns_a_bad_key_or_url_into_an_upstream_error_without_the_key(self):
+        for base, key in (("http://127.0.0.1:9", "bad\nkey-SECRET"), ("http://127.0.0.1:99999x", "key-SECRET"),
+                          ("http://[::1", "key-SECRET")):
+            with self.assertRaises(upstream.UpstreamError) as cm:
+                upstream.ask(base, key, "GET", "/x", timeout=1)
+            self.assertNotIn("SECRET", str(cm.exception))
+            self.assertTrue(cm.exception.__suppress_context__ and cm.exception.__cause__ is None)
+
+    # ---- 4. a speech mind that wants a voice ----
+    def test_a_voice_is_always_sent_and_a_mind_that_still_refuses_the_body_is_not_the_end(self):
+        self.tiiny.speech_refuse = (503, {"error": "busy"})
+        self.alpha.speech_refuse = (400, {"error": {"message": "voice is required"}})
+        status, h, body = self.speak({"X-Allow": "world"})
+        self.assertEqual((status, h["x-mind"], body), (200, "Beta", b"RIFF-beta-voice"))
+        self.assertEqual(json.loads(self.alpha.requests[0][3])["voice"], "alloy")
+        self.assertEqual(json.loads(self.beta.requests[0][3])["voice"], "alloy")
+        self.alpha.speech_refuse = (422, {"error": "bad"})
+        self.assertEqual(self.speak({"X-Allow": "world"})[1]["x-mind"], "Beta")
+
+    def test_the_last_mind_that_says_400_to_speech_is_relayed_and_the_tiiny_400_is_not_retried(self):
+        self.tiiny.speech_refuse = (503, {"error": "busy"})
+        self.alpha.speech_refuse = (400, {"error": {"message": "mind says no"}})
+        status, _, body = self.speak()
+        self.assertEqual((status, b"mind says no" in body), (400, True))
+        self.tiiny.speech_refuse = (400, {"error": "yours"})
+        self.alpha.requests.clear()
+        self.assertEqual(self.speak()[0], 400)
+        self.assertEqual(self.alpha.requests, [])
 
 
 class Status(harness.Home):

@@ -19,14 +19,16 @@ from .config import Config, Mind
 
 FIRST_BYTE_S = 20  # a target that has said nothing (no words) in this long is left
 CHOOSE_BUDGET_S = 60  # all the leaving together: a phone's tunnel may cut a request silent for 125 s
-FINAL_HEADERS_S = 40  # the last one left may take this long to answer at all; after that it is waited on freely
-READ_S = 60  # one read of the answer that is being passed on may wait this long (the Tiiny sends keep-alives every 15 s)
+COMMIT_S = 3.0  # the last one left (or one out of time) gets this long to answer; if still pending it is committed to
+WAIT_ON_S = 300  # a committed target may take this long to answer at all, and to send its next bytes
+READ_S = WAIT_ON_S
 TASKS = ("think", "quick", "speak")
 ALLOWS = ("tiiny", "home", "world")
 RETRY_STATUS = (401, 403, 404, 408, 429)  # and every 5xx: refused for load, for absence, or for the gateway's own key
 KEEP_FIELDS = ("messages", "temperature", "top_p", "max_tokens", "max_completion_tokens", "stop", "presence_penalty",
                "frequency_penalty", "seed", "tools", "tool_choice", "response_format", "stream_options")
 SPEECH_S = 300  # the speech route's own limit: how long the last one left may take to begin its audio
+DEFAULT_VOICE = "alloy"
 STANDARD_VOICES = ("alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse")
 MAX_BEFORE_WORDS = 4 * 1024 * 1024
 RECENT_S = 600
@@ -111,15 +113,15 @@ def speech_path(target: Target) -> str:
 def speech_body(target: Target, request: dict) -> bytes:
     """The Tiiny gets the request as the phone made it. Another mind gets its own speak model, the text, and only the
     ordinary fields: the Tiiny's voice recipe (`instructions`) and its voice names are the Tiiny's own, so `voice`
-    goes only when it is one of OpenAI's standard names, and `instructions` never."""
+    is the phone's only when it is one of OpenAI's standard names, else DEFAULT_VOICE (OpenAI's speech API requires
+    one), and `instructions` never."""
     if target.kind == "tiiny":
         return json.dumps(request).encode("utf-8")
     out = {"model": target.model}
     for k in ("input", "response_format", "speed"):
         if k in request:
             out[k] = request[k]
-    if request.get("voice") in STANDARD_VOICES:
-        out["voice"] = request["voice"]
+    out["voice"] = request["voice"] if request.get("voice") in STANDARD_VOICES else DEFAULT_VOICE
     return json.dumps(out).encode("utf-8")
 
 
@@ -197,6 +199,45 @@ class Stream:
             self._up.close()
 
 
+class PendingStream(Stream):
+    """A target committed to before its answer began: the phone already has its headers (and the gateway's own
+    keep-alives), and what the target then does is told in the stream, a refusal as an error event."""
+
+    def __init__(self, attempt, mind: str, tried=()):
+        super().__init__(200, "text/event-stream; charset=utf-8", None, mind, tried=tried)
+        self._attempt, self._resolved, self._closed = attempt, False, threading.Event()
+
+    def read(self, n: int = 65536) -> bytes:
+        while not self._resolved:
+            if self._closed.is_set():
+                return b""
+            try:
+                item = self._attempt.results.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            self._resolved = True
+            if item[0] in ("open", "words"):
+                self._up, self._head = item[1], item[2]
+                if self._closed.is_set():
+                    self._up.close()
+            else:
+                if item[0] == "status":
+                    code = item[1].status
+                    item[1].close()
+                    said = "the %s answered %d" % (self.mind, code)
+                else:
+                    said = "the %s did not answer" % self.mind
+                self._head = b"data: " + json.dumps({"error": {"message": said}}).encode("utf-8") + b"\n\n"
+        return super().read(n)
+
+    def close(self) -> None:
+        self._closed.set()
+        late = self._attempt.abandon()
+        if late and len(late) > 1 and hasattr(late[1], "close"):
+            late[1].close()
+        super().close()
+
+
 class _Attempt:
     """One target, asked on a thread of its own so that the gateway can go on keeping time (and be hung up on)."""
 
@@ -235,7 +276,7 @@ class _Attempt:
         try:
             up = upstream.ask(t.url, t.key, "POST", speech_path(t) if self._speech else chat_path(t), body,
                               timeout=connect_s, opened=self._opened)
-        except upstream.UpstreamError:
+        except Exception:  # whatever went wrong, the text of it stays here: it may hold the key
             return self._deliver(("fail", "unreachable"))
         with self._lock:
             if self._abandoned:
@@ -293,7 +334,8 @@ class _Attempt:
         return item
 
     def wait(self, seconds: float, gone: Optional[Callable[[], bool]]):
-        """The result within seconds, or None (silent) after abandoning it; Cancelled if the phone hung up."""
+        """The result within seconds, or None (nothing yet: the caller abandons or commits); Cancelled if the phone
+        hung up, after abandoning."""
         end = time.monotonic() + seconds
         while True:
             left = end - time.monotonic()
@@ -307,7 +349,7 @@ class _Attempt:
                     late[1].close()
                 raise Cancelled()
             if left <= 0:
-                return self.abandon()
+                return None
 
 
 def _answer_of(up, mind: str, tried) -> Stream:
@@ -323,31 +365,54 @@ def _answer_of(up, mind: str, tried) -> Stream:
 
 def run(targets: List[Target], request: dict, first_byte_s: float = FIRST_BYTE_S, *,
         gone: Optional[Callable[[], bool]] = None, budget_s: float = CHOOSE_BUDGET_S,
-        final_s: float = FINAL_HEADERS_S, read_s: float = READ_S, speech: bool = False) -> Tuple[Target, Stream]:
+        final_s: float = WAIT_ON_S, read_s: float = WAIT_ON_S, speech: bool = False,
+        commit_s: float = COMMIT_S) -> Tuple[Target, Stream]:
     """Ask the targets in turn for one chat; return (the one that answered, its stream). The answerer is the first to
     send words, and once words have begun nobody else is asked. Refused, unreachable or silent for first_byte_s
-    (no words: keep-alives and role-only chunks are not words) goes on to the next, closing the one left. The last
-    one left is waited on. Choosing is held under budget_s in all, so the phone's first byte is never more than about
-    budget_s + final_s away. If everyone fails, the last refusal that had an answer is returned (to be relayed), else
-    UpstreamError. Raises Cancelled if gone() says the phone has hung up. With speech=True the request is a speech
-    request, the first audio byte is the start, and the answer keeps the mind's own length and content type."""
+    (no words: keep-alives and role-only chunks are not words) goes on to the next, closing the one left.
+
+    One deadline, budget_s, covers all the leaving. A target that is the last in the list, or that starts when too
+    little of the budget is left for a full turn, is committed to: it gets commit_s to answer, and a refusal or a
+    failure in that time still goes on to the next (a retryable refusal is returned only from the truly last one).
+    If it is still pending after commit_s the chat commits to it: a PendingStream, whose headers go out at once with
+    its name, with the gateway's keep-alives after, and what it does later (even a refusal) told in the stream; it may
+    take up to final_s to answer and read_s between bytes. So the phone's first byte is never more than about
+    budget_s + commit_s away. A speech request cannot be kept alive that way: its last target is waited on for final_s,
+    and a target that starts out of time (and is not last) is skipped.
+
+    If everyone fails, the last refusal that had an answer is returned (to be relayed), else UpstreamError. Raises
+    Cancelled if gone() says the phone has hung up. With speech=True the first audio byte is the start, and the
+    answer keeps the mind's own length and content type."""
     begin = time.monotonic()
+    deadline = begin + budget_s
     tried: List[str] = []
     held: Optional[Tuple[Target, Stream]] = None
     for i, t in enumerate(targets):
-        final = i == len(targets) - 1 or (i > 0 and time.monotonic() - begin + first_byte_s > budget_s)
-        body = speech_body(t, request) if speech else request_for(t, request)
-        attempt = _Attempt(t, body, final_s if final else first_byte_s, read_s, final, speech)
-        item = attempt.wait(final_s if final else first_byte_s, gone)
-        kind = item[0] if item else "silent"
+        last = i == len(targets) - 1
+        out_of_time = i > 0 and time.monotonic() + first_byte_s > deadline
         name = public_name(t.name)
+        if speech and out_of_time and not last:
+            tried.append("%s:skipped" % name)
+            continue
+        committing = last or out_of_time
+        wait_s = (final_s if speech else commit_s) if committing else first_byte_s
+        body = speech_body(t, request) if speech else request_for(t, request)
+        attempt = _Attempt(t, body, final_s if committing else first_byte_s, read_s, committing, speech)
+        item = attempt.wait(wait_s, gone)
+        if item is None:
+            if committing and not speech:
+                return t, PendingStream(attempt, name, tried)
+            item = attempt.abandon()  # silent for its whole turn: cut off (an answer that came at the last moment is kept)
+        kind = item[0] if item else "silent"
         if kind in ("words", "open"):
             return t, Stream(200, item[1].content_type, item[1].length if speech else None, name, up=item[1],
                              head=item[2], tried=tried)
         if kind == "status":
             answer = _answer_of(item[1], name, tried)
             code = answer.status
-            if final or not (code in RETRY_STATUS or code >= 500):
+            # a mind that was sent a speech body the gateway rewrote may be refusing the rewrite, not the request
+            retry = code in RETRY_STATUS or code >= 500 or (speech and t.kind != "tiiny" and code in (400, 422))
+            if last or not retry:
                 return t, answer  # nobody left, or the request's own fault: what it said is the answer
             held = (t, answer)
             tried.append("%s:refused" % name)

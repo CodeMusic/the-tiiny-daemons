@@ -35,7 +35,8 @@ def open_chat(server, request: dict, allow: str = "home", task: str = "think", g
     """Where a chat request goes: the Tiiny, and when it is refused, away or silent, the owner's other minds (minds.run).
     What comes back reads like an Upstream, plus .mind (who answered) and .tried (who was left first)."""
     targets = minds.chain(server.config, task, allow)
-    target, stream = minds.run(targets, request, server.first_byte_s, gone=gone)
+    target, stream = minds.run(targets, request, server.first_byte_s, gone=gone, budget_s=server.choose_budget_s,
+                               commit_s=server.commit_s, final_s=server.wait_on_s, read_s=server.wait_on_s)
     if stream.status == 200:
         server.health.reached(target.name)
     return stream
@@ -45,7 +46,7 @@ def open_speech(server, request: dict, allow: str = "home", gone=None):
     """Where a speech request goes: the Tiiny's voice first, then a home mind that speaks, on the same rules as chat."""
     targets = minds.chain(server.config, "speak", allow)
     target, stream = minds.run(targets, request, server.first_byte_s, gone=gone, speech=True,
-                               final_s=minds.SPEECH_S, read_s=minds.SPEECH_S)
+                               budget_s=server.choose_budget_s, final_s=minds.SPEECH_S, read_s=minds.SPEECH_S)
     if stream.status == 200:
         server.health.reached(target.name)
     return stream
@@ -63,6 +64,9 @@ class Gateway(ThreadingHTTPServer):
         self.jobs = jobs or Jobs()
         self.health = minds.Health()
         self.first_byte_s = minds.FIRST_BYTE_S
+        self.choose_budget_s = minds.CHOOSE_BUDGET_S
+        self.commit_s = minds.COMMIT_S
+        self.wait_on_s = minds.WAIT_ON_S
         self._swept = time.monotonic()
         self.limiter = limiter or Limiter()
         self.log = log or default_log

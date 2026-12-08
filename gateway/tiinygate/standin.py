@@ -36,6 +36,7 @@ class Standin(ThreadingHTTPServer):
         self.error_event = None  # send this as an in-stream {"error": ...} event after the pieces
         self.speech = b"RIFF-pretend-audio"
         self.refuse = None  # (code, object): answer a chat with this at once, as a busy or absent model would
+        self.head_quiet_s = 0.0  # a chat is not answered at all (not even headers) for this long
         self.speech_refuse = None  # (code, object): answer a speech request with this at once
         self.speech_quiet_s = 0.0  # silence before the audio
         self.speech_cut = False  # send some audio, then hang up on a promised length
@@ -81,17 +82,23 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _hold(self, seconds) -> bool:
+        """Say nothing for seconds, noticing a hang-up as a real server would; False if the other side left."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            ready, _, _ = select.select([self.connection], [], [], 0.02)
+            if ready and self.connection.recv(1, socket.MSG_PEEK) == b"":
+                self.server.closed.set()
+                self.close_connection = True
+                return False
+        return True
+
     def _speech(self):
         srv = self.server
         if srv.speech_refuse:
             return self._reply(srv.speech_refuse[0], srv.speech_refuse[1])
-        end = time.monotonic() + srv.speech_quiet_s
-        while time.monotonic() < end:  # quiet, but noticing a hang-up as a real server would
-            ready, _, _ = select.select([self.connection], [], [], 0.02)
-            if ready and self.connection.recv(1, socket.MSG_PEEK) == b"":
-                srv.closed.set()
-                self.close_connection = True
-                return
+        if not self._hold(srv.speech_quiet_s):
+            return
         try:
             if srv.speech_cut:
                 self.send_response(200)
@@ -142,6 +149,8 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._reply(200, [{"id": "tiinymusic", "status": "stopped", "compose_file": "services: {secret: x}"}])
         if self.command == "POST":
             if path == "/v1/chat/completions":
+                if srv.head_quiet_s and not self._hold(srv.head_quiet_s):
+                    return
                 if srv.refuse:
                     return self._reply(srv.refuse[0], srv.refuse[1])
                 return self._chat(body)
