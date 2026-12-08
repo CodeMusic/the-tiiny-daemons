@@ -3,10 +3,11 @@
 
 const TESTS = [["starts", "starts with"], ["contains", "contains"], ["ends", "ends with"], ["is", "is exactly"]];
 const LATE = "This page is no longer connected. Close it, then run the settings command on this computer again.";
+const FRESH = { id: "", name: "", on: true, match: "any", rules: [{ test: "starts", words: "" }], action: "", fields: {}, confirm: true, who: "owner" };
 const app = document.getElementById("app");
 const notice = document.getElementById("notice");
 let state = null;
-let editing = null; // the id of the command being changed, "new", or null
+const forms = new Map(); // the open forms, by their command's id or "new": kept, so that drawing the rest again loses nothing typed
 
 // The token comes after the # of the address `settings` opened. It is kept for this tab, and taken out of the address.
 function takeToken() {
@@ -90,21 +91,20 @@ async function change(path, body) {
 }
 
 function draw() {
-  const list = state.commands.map((c, i) => (editing === c.id ? form(c) : card(c, i)));
-  const fresh = { id: "", name: "", on: true, match: "any", rules: [{ test: "starts", words: "" }], action: "", fields: {}, confirm: true, who: "owner" };
-  let add = null;
-  if (editing === "new") add = form(fresh);
-  else if (!state.problem) add = button("Add a command", () => edit("new"), { class: "main" });
-  const none = state.commands.length || editing || state.problem ? null : el("p", { class: "soft" }, "You have no commands yet.");
-  const kids = [none, ...list, add, state.commands.length ? tryAll() : null, state.problem ? null : experiments()].filter(Boolean);
+  const list = state.commands.map((c, i) => forms.get(c.id) || card(c, i));
+  const here = new Set(state.commands.map((c) => c.id));
+  const gone = [...forms].filter(([id]) => id !== "new" && !here.has(id)).map(([, f]) => f); // what was typed there can still be read
+  const add = forms.get("new") || (state.problem ? null : button("Add a command", () => edit(FRESH), { class: "main" }));
+  const none = state.commands.length || forms.size || state.problem ? null : el("p", { class: "soft" }, "You have no commands yet.");
+  const kids = [none, ...list, ...gone, add, state.commands.length ? tryAll() : null, state.problem ? null : experiments()].filter(Boolean);
   app.replaceChildren(...kids);
 }
 
-function edit(id) {
-  editing = id;
+function edit(c) {
+  const id = c.id || "new";
+  if (!forms.has(id)) forms.set(id, form(c));
   draw();
-  const box = document.getElementById("name");
-  if (box) box.focus();
+  forms.get(id).querySelector("input").focus(); // its name
 }
 
 // ---- one command, to read ----
@@ -130,7 +130,7 @@ function card(c, i) {
     el("p", {}, doing),
     el("p", { class: "soft" }, (c.confirm ? "Asks first" : "Does not ask first") + " \u00b7 " + (c.who === "owner" ? "Owner phones only" : "Every paired phone") + (action && action.experimental ? " \u00b7 Experiment" : "")),
     el("div", { class: "row buttons" },
-      button("Change", () => edit(c.id), named("Change")),
+      button("Change", () => edit(c), named("Change")),
       button("Move up", () => change("/api/move", { id: c.id, by: -1 }), Object.assign({ disabled: i === 0 }, named("Move up"))),
       button("Move down", () => change("/api/move", { id: c.id, by: 1 }), Object.assign({ disabled: i === state.commands.length - 1 }, named("Move down"))),
       del));
@@ -171,14 +171,18 @@ function form(c) {
       wrong.textContent = e.message;
       return;
     }
-    editing = null;
+    close();
     await refresh();
+  }
+
+  function close() {
+    forms.delete(c.id || "new");
   }
 
   drawLines();
   drawBoxes();
   return el("section", { class: "card" },
-    el("label", { class: "box" }, el("span", {}, "Name"), el("input", { id: "name", type: "text", value: d.name, maxLength: 60, placeholder: "Movie night", oninput: (e) => { d.name = e.target.value; } })),
+    el("label", { class: "box" }, el("span", {}, "Name"), el("input", { type: "text", value: d.name, maxLength: 60, placeholder: "Movie night", oninput: (e) => { d.name = e.target.value; } })),
     el("div", { class: "part" },
       el("h3", {}, "When"),
       el("label", { class: "row" }, "A message fits",
@@ -196,7 +200,7 @@ function form(c) {
         select([["owner", "Owner phones only"], ["everyone", "Every paired phone"]], d.who, { onchange: (e) => { d.who = e.target.value; } }))),
     el("div", { class: "part" }, el("h3", {}, "Try it"), tried.box),
     wrong,
-    el("div", { class: "row buttons" }, button("Save", save, { class: "main" }), button("Cancel", () => edit(null))));
+    el("div", { class: "row buttons" }, button("Save", save, { class: "main" }), button("Cancel", () => { close(); draw(); })));
 }
 
 // ---- trying a message: it only says what would happen ----

@@ -200,9 +200,16 @@ class PageHandler(Handler):
         action = srv.registry.actions.get(command.action)
         if action is None:
             raise _No(400, "Choose what to Do.")
-        command.fields.update(action.check(command.fields))
-        for stray in set(command.fields) - {f.key for f in action.fields}:
-            del command.fields[stray]
+        try:
+            kept = action.check(command.fields)
+            command.fields.update(kept)
+            for stray in set(command.fields) - {f.key for f in action.fields}:
+                del command.fields[stray]
+            commands.parse(asdict(command))  # what the action made of them can be kept, and read back
+        except Exception as e:
+            if type(e) is ValueError:  # the action's own sentence
+                raise
+            raise _No(400, "What this one does could not be used: there is a mistake in its action file.") from None
         srv.store.save(command, new=new)
         return {"command": asdict(command)}
 

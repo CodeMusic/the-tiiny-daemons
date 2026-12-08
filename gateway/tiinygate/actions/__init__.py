@@ -89,17 +89,19 @@ class Registry:
 
 
 def _describe(a: Action) -> dict:
-    return {"name": a.name, "title": a.title, "experimental": a.experimental,
-            "fields": [dict(asdict(f), choices=list(f.choices)) for f in a.fields]}
-
-
-def _usable(a: Action) -> None:
-    d = _describe(a)
+    """An action as the page is sent it, or ValueError: what can't be sent would stop the whole page."""
+    d = {"name": a.name, "title": a.title, "experimental": a.experimental,
+         "fields": [dict(asdict(f), choices=list(f.choices)) for f in a.fields]}
     if not all(isinstance(d[k], str) and d[k] for k in ("name", "title")):
         raise ValueError("it needs a name and a title")
+    if not isinstance(a.experimental, bool) or not isinstance(a.does, str) or not isinstance(a.queue, str) or not callable(a.check):
+        raise ValueError("experimental, does, queue or check is not what it should be")
     for f in d["fields"]:
         if f["kind"] not in KINDS:
             raise ValueError("a box's kind must be text, file or choice")
+        if not all(isinstance(x, str) for x in (f["key"], f["label"], f["help"], *f["choices"])) or not isinstance(f["optional"], bool):
+            raise ValueError("a box's key, label, help and choices must be text, and optional True or False")
+    return d
 
 
 def load(home: str, folder: str = FOLDER) -> Registry:
@@ -121,7 +123,7 @@ def load(home: str, folder: str = FOLDER) -> Registry:
                 raise ValueError("there is no Action in it")
             for a in found:
                 a.home = home
-                _usable(a)
+                _describe(a)
                 if a.name in got.actions:
                     raise ValueError("another file already has an action named %s" % a.name)
         except (Exception, SystemExit) as e:

@@ -124,12 +124,19 @@ def phones_remedy(path: str, ctx: Context) -> str:
     return "Delete %s, then make new codes with `%s pair`; phones will need pairing again." % (path, cmd_of(ctx.platform))
 
 
+def misnamed(path: str, e: config.NameTaken) -> Fail:
+    return Fail("In the settings file (%s), a mind can't be named %s. Open the file and give that mind another name." % (path, e))
+
+
 def load_config(home: str, ctx: Context) -> Config:
     path = os.path.join(home, "config.json")
     if not os.path.exists(path):
         raise Fail("The gateway isn't set up yet. Run `%s setup` first." % cmd_of(ctx.platform))
     with readable(path, "The settings file", settings_remedy(ctx)):
-        return config.load(path)
+        try:
+            return config.load(path)
+        except config.NameTaken as e:
+            raise misnamed(path, e) from None
 
 
 def save_config(home: str, cfg: Config) -> None:
@@ -189,6 +196,8 @@ def cmd_setup(args, ctx: Context) -> int:
     if os.path.exists(path):
         try:
             old = config.load(path)
+        except config.NameTaken as e:  # a fresh file would lose the other minds
+            raise misnamed(path, e) from None
         except (OSError, ValueError, KeyError, TypeError):
             ctx.out("The old settings file can't be read, so this will make a fresh one.")
     url = clean_url(ctx.ask("Your Tiiny's address (like http://192.168.1.20)", old.tiiny_url if old else ""), "That address")
@@ -240,8 +249,11 @@ def commands_page(store: Commands, registry, home: str, port: int, ctx: Context)
         return
     threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.2}, daemon=True).start()
     try:
-        srv.announce(told)
-        ctx.out("To make commands, run `%s settings` in another window." % cmd_of(ctx.platform))
+        try:
+            srv.announce(told)
+            ctx.out("To make commands, run `%s settings` in another window." % cmd_of(ctx.platform))
+        except OSError:
+            ctx.out("The commands page can't be opened, because I could not write %s; everything else works." % told)
         yield
     finally:
         srv.withdraw(told)
@@ -449,8 +461,8 @@ def add_mind(args, ctx: Context, home: str, cfg: Config) -> int:
     name = (args.name if args.name is not None else ctx.ask("Name for this mind (phones see it when it answers)")).strip()
     if not name:
         raise Fail("A mind needs a name.")
-    if name.casefold() == "tiiny":
-        raise Fail("A mind can't be named tiiny: that name is the Tiiny's own. Pick another.")
+    if config.reserved(name):
+        raise Fail("A mind can't be named tiiny or phone: those names are the Tiiny's and the iPhone's own. Pick another.")
     if find_mind(cfg, name):
         raise Fail("A mind named %s is already set up. Remove it first, or pick another name." % name)
     kind = args.kind or ctx.ask("Kind (openai, acestep or singing)", "openai").strip().lower()

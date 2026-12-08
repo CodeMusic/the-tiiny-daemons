@@ -132,11 +132,17 @@ class Keys(Door):
         with open(self.phones.path, "w") as f:
             f.write("{ this is not json")
         status, _ = self.jcall("GET", "/status", key=self.owner_key)
-        self.assertEqual(status, 503)
+        self.assertEqual(status, 401)
+        self.assertEqual(self.jcall("GET", "/status", key=self.owner_key)[1], {"error": "gateway cannot check phones"},
+                         "and not the words that make the app forget its key: the file may be put back")
         self.assertEqual(self.call("POST", "/pair", {"code": "ABCDEFGH", "name": "x"})[0], 503)
         self.assertEqual(self.jcall("GET", "/health")[0], 200)
-        text = "\n".join(self.logged(4))
+        text = "\n".join(self.logged(6))
         self.assertIn("phones unreadable", text)
+        self.assertEqual(text.count(self.phones.path), 1, "one plain line for the owner, not one a request")
+        self.assertIn("no phone can get in", text)
+        with open(self.phones.path) as f:
+            self.assertEqual(f.read(), "{ this is not json")
         self.assertNotIn(self.owner_key, text)
         self.assertEqual(self.tiiny.requests, [])
 

@@ -89,6 +89,7 @@ class Gateway(ThreadingHTTPServer):
         self._swept = time.monotonic()
         self.limiter = limiter or Limiter()
         self.log = log or default_log
+        self.told_unreadable = False  # the owner is told once that phones.json can't be read, not at every request
         self.keepalive_s = KEEPALIVE_S
         self.poll_s = POLL_S
         self.open_chat = open_chat
@@ -162,9 +163,10 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 phone = self.server.phones.check(self._bearer())
             except Exception as e:  # unreadable phone list: nobody gets in
-                self._note = "phones unreadable (%s)" % type(e).__name__
+                self._no_phones(e)
                 self.close_connection = True
-                return self._json(503, {"error": "gateway cannot check phones"})
+                return self._json(401, {"error": "gateway cannot check phones"})  # not "no valid key": the app would forget its own
+            self.server.told_unreadable = False
             if phone is None:
                 self.close_connection = True
                 return self._json(401, {"error": "no valid key"})
@@ -176,6 +178,13 @@ class Handler(BaseHTTPRequestHandler):
         if body is None:
             return
         getattr(self, "_do_" + route.name, self._model_action)(route, body, phone)
+
+    def _no_phones(self, e: Exception) -> None:
+        self._note = "phones unreadable (%s)" % type(e).__name__
+        if not self.server.told_unreadable:
+            self.server.told_unreadable = True
+            self.server.log("The file of paired phones (%s) can't be read, so no phone can get in. I have left it as it is. Put back a "
+                            "good copy, or delete it and pair each phone again." % self.server.phones.path)
 
     def _bearer(self) -> str:
         head = self.headers.get("Authorization", "")
@@ -286,7 +295,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             got = srv.phones.pair(code, name)
         except Exception as e:
-            self._note = "phones unreadable (%s)" % type(e).__name__
+            self._no_phones(e)
             return self._json(503, {"error": "gateway cannot pair now"})
         if got is None:
             srv.limiter.failed(PAIRING)

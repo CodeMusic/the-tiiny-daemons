@@ -362,6 +362,15 @@ class SettingsPageTests(Base):
         self.assertEqual(len([x for x in ctx.said if "--page-port" in x]), 1)
         self.assertFalse(os.path.exists(os.path.join(self.home, "page.json")))
 
+    def test_the_gateway_still_serves_when_the_page_cannot_be_announced(self):
+        self.setup_ok()
+        os.mkdir(os.path.join(self.home, "page.json"))  # so nothing can be written there
+        ctx = self.ctx()
+        box = self.serve_in_thread(ctx)
+        self.assertEqual(self.get(box["server"].server_address[1], "/health")[0], 200)
+        self.assertEqual(len([x for x in ctx.said if "page.json" in x]), 1)
+        self.assertNotIn("To make commands", ctx.text)
+
     def test_the_token_goes_when_serve_stops_and_is_never_said(self):
         self.setup_ok()
         ctx = self.ctx()
@@ -549,6 +558,28 @@ class MindsTests(Base):
         self.assertIn("stays home", ctx.text)
         self.assertNotIn("alpha-key-not-real", ctx.text)
         self.assertNotIn("ace-key", ctx.text)
+
+    def test_a_mind_may_not_take_the_tiinys_name_or_the_phones(self):
+        self.setup_ok()
+        for name in ("tiiny", "TIINY", " Tiiny ", "phone", "Phone", "PHONE "):
+            ctx = self.ctx()
+            self.assertEqual(self.run_cli(ctx, "minds", "add", "--name", name, "--url", "http://127.0.0.1:9", "--think", "t"), 1, name)
+            self.assertIn("can't be named", ctx.text)
+        self.assertEqual(config.load(self.cfg_path).minds, [])
+
+    def test_one_so_named_by_hand_is_a_sentence(self):
+        self.setup_ok([config.Mind("Alpha", "http://127.0.0.1:9", "alpha-key-not-real", think="a")])
+        with open(self.cfg_path) as f:
+            text = f.read()
+        with open(self.cfg_path, "w") as f:
+            f.write(text.replace('"Alpha"', '"Phone"'))
+        for command in ("minds", "serve"):
+            ctx = self.ctx()
+            self.assertEqual(self.run_cli(ctx, command), 1)
+            self.assertIn("can't be named Phone", ctx.text)
+            self.assertIn(self.cfg_path, ctx.text)
+        ctx = self.ctx({"address": self.tiiny.url}, [standin.KEY])
+        self.assertEqual(self.run_cli(ctx, "setup"), 1, "which would otherwise lose the owner's other minds")
 
     def test_minds_none_says_how_to_add(self):
         self.setup_ok()

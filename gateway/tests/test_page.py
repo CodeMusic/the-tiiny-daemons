@@ -1,6 +1,8 @@
 import json
 import os
 import re
+import shutil
+import tempfile
 import unittest
 
 import support  # noqa: F401
@@ -198,6 +200,48 @@ class Page(CommandsHome):
         _, _, data = self.raw(self.page_port, "GET", "/alive")
         self.assertEqual(json.loads(data), {"page": "tiiny-daemons", "run": self.page.run})
         self.assertNotIn(self.page.token.encode(), data)
+
+    def test_an_action_that_goes_wrong_is_a_sentence(self):
+        for e in (ZeroDivisionError("secret"), KeyError("secret"), RecursionError("secret")):
+            def check(fields, e=e):
+                raise e
+            self.registry.actions["open_app"].check = check
+            status, got = self.on_page("POST", "/api/save", {"name": "n", "rules": [{"test": "is", "words": "go"}], "action": "open_app", "fields": {}})
+            self.assertEqual(status, 400, got)
+            self.assertIn("could not be used", got["error"])
+            self.assertNotIn("secret", got["error"])
+
+    def test_one_that_turns_odd_later_does_not_hide_the_rest(self):
+        names = [a["name"] for a in self.state()["actions"]]
+        self.registry.actions["web"].title = object()
+        self.assertEqual([a["name"] for a in self.state()["actions"]], [n for n in names if n != "web"])
+
+
+class Malformed(CommandsHome):
+    """Files with something in them that no page could be sent."""
+    ODD = {"title": "title = object()", "experimental": "experimental = object()", "does": "does = object()", "queue": "queue = []",
+           "label": "fields = [Field('a', object())]", "key": "fields = [Field(3, 'x')]", "help": "fields = [Field('a', 'b', help=b'x')]",
+           "optional": "fields = [Field('a', 'b', optional=set())]", "choices": "fields = [Field('a', 'b', 'choice', [1])]",
+           "none": "fields = None", "notfields": "fields = ['a']", "notchecked": "check = 3"}
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.action_folder = os.path.join(tmp.name, "actions")
+        shutil.copytree(actions.FOLDER, self.action_folder)
+        for name, line in self.ODD.items():
+            with open(os.path.join(self.action_folder, "odd_%s.py" % name), "w") as f:
+                f.write("from tiinygate.actions import Action, Field\nclass A(Action):\n    name = 'odd_%s'\n    title = 'Odd'\n    %s\n" % (name, line))
+        with open(os.path.join(self.action_folder, "odd_bytes.py"), "wb") as f:
+            f.write(b"\xff\xfe\x00")
+        super().setUp()
+
+    def test_each_is_named_and_skipped(self):
+        got = self.state()
+        self.assertEqual([b["file"] for b in got["broken"]], sorted("odd_%s.py" % n for n in [*self.ODD, "bytes"]))
+        self.assertEqual([a["name"] for a in got["actions"] if a["name"].startswith("odd")], [])
+        self.assertIn("script", [a["name"] for a in got["actions"]])
+        self.assertEqual(self.phone("GET", "/commands")[0], 200)
 
 
 class NewAction(CommandsHome):

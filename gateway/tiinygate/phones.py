@@ -49,6 +49,10 @@ def _clean_name(name) -> str:
     return kept.strip()[:NAME_MAX].strip() or "Phone"
 
 
+class Unreadable(ValueError):
+    """phones.json is there and can't be used. Nobody gets in, and nothing is written over it."""
+
+
 class Phones:
     def __init__(self, path: str, now=time.time):
         self.path = path
@@ -57,10 +61,19 @@ class Phones:
 
     # The file is reloaded under the lock on every use, so another process's pair/revoke is seen at once.
     def _load(self) -> dict:
-        text = fsutil.read_text(self.path)
-        data = json.loads(text) if text else {}
-        data.setdefault("phones", [])
-        data.setdefault("codes", [])
+        try:
+            text = fsutil.read_text(self.path)
+            if text is None:
+                return {"phones": [], "codes": []}
+            data = json.loads(text)
+            sound = (all(isinstance(p[k], str) for p in data["phones"] for k in ("name", "key_hash"))
+                     and all(isinstance(c["hash"], str) for c in data["codes"])
+                     and all(d["kind"] in KINDS for d in data["phones"] + data["codes"])
+                     and all(isinstance(t, (int, float)) for t in [p["paired_at"] for p in data["phones"]] + [c["expires"] for c in data["codes"]]))
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            sound = False
+        if not sound:
+            raise Unreadable(self.path)
         return data
 
     def _save(self, data: dict) -> None:

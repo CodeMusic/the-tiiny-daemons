@@ -10,7 +10,16 @@ from . import fsutil
 
 DEFAULT_PATH = os.path.join(os.path.expanduser("~"), ".tiiny-daemons", "config.json")
 DEFAULT_PORT = 4710
+RESERVED = ("tiiny", "phone")  # whose answer it is, as a phone is told: these are never a mind's
 MIND_KINDS = ("openai", "acestep", "singing")
+
+
+class NameTaken(ValueError):
+    """A mind has a name that no mind may have. Its text is that name."""
+
+
+def reserved(name: str) -> bool:
+    return name.strip().casefold() in RESERVED
 
 
 @dataclass
@@ -25,6 +34,8 @@ class Mind:
     leaves_home: bool = False
 
     def __post_init__(self):
+        if reserved(self.name):
+            raise NameTaken(self.name)
         if self.kind not in MIND_KINDS:
             raise ValueError("mind kind must be one of %s, not %r" % (", ".join(MIND_KINDS), self.kind))
 

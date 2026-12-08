@@ -7,7 +7,7 @@ import threading
 import unittest
 
 import support  # noqa: F401
-from tiinygate.phones import Limiter, Phones
+from tiinygate.phones import Limiter, Phones, Unreadable
 
 
 class Clock:
@@ -135,6 +135,25 @@ class PhonesTests(unittest.TestCase):
             p.join(30)
         wins = [q.get(timeout=5) for _ in ps]
         self.assertEqual(sum(wins), 1)
+
+    def test_a_damaged_file_lets_nobody_in_and_is_left_alone(self):
+        key = self.phones.pair(self.phones.code("owner"), "A")[0]
+        with open(self.path) as f:
+            good = json.load(f)
+        one = good["phones"][0]
+        damaged = ["", "   ", "{ nope", "null", "[]", "{}", '"x"', '{"phones": []}', '{"phones": {}, "codes": []}', '{"phones": [3], "codes": []}',
+                   '{"phones": [], "codes": [{}]}', "[" * 100000,
+                   json.dumps({"phones": [dict(one, kind="king")], "codes": []}), json.dumps({"phones": [dict(one, key_hash=None)], "codes": []}),
+                   json.dumps({"phones": [one], "codes": [{"hash": "x", "kind": "owner", "expires": "soon"}]})]
+        for text in damaged + [b"\xff\xfe\x00"]:
+            with open(self.path, "wb") as f:
+                f.write(text if isinstance(text, bytes) else text.encode())
+            for ask in (lambda: self.phones.check(key), lambda: self.phones.code("owner"), lambda: self.phones.pair("ABCDEFGH", "x"),
+                        lambda: self.phones.revoke("A"), self.phones.list):
+                with self.assertRaises(Unreadable, msg=text[:60]):
+                    ask()
+            with open(self.path, "rb") as f:
+                self.assertEqual(f.read(), text if isinstance(text, bytes) else text.encode())
 
     def test_bad_kind_refused(self):
         with self.assertRaises(ValueError):
