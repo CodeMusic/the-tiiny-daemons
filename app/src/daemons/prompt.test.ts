@@ -21,13 +21,13 @@ describe('who a daemon is', () => {
     const { mind: cfg } = settings();
     const sad = setValues(newMind(frost.base, now), { m: { sad: 6 } }, now, cfg);
     inOrder(full(frost, settings(), sad), [
-      'You are PERMAFROST', frost.said, frost.entry, personalityWords(frost.base.p), moodWords(sad, now, cfg), 'Speak as PERMAFROST', 'is called Sam.', 'I keep bees.', 'Answer in Welsh.',
+      'You are PERMAFROST', frost.entry, frost.said, personalityWords(frost.base.p), moodWords(sad, now, cfg), 'Talk with the person as PERMAFROST', 'is called Sam.', 'I keep bees.', 'Answer in Welsh.',
     ]);
   });
 
   it('short, is in the same order', () => {
     const sad = setValues(newMind(frost.base, now), { m: { sad: 6, glad: -3 } }, now, settings().mind);
-    inOrder(short(frost, settings(), sad), ['PERMAFROST', frost.said, personalityWords(frost.base.p), 'quite sad', 'Speak as PERMAFROST', 'Sam', 'I keep bees.', 'Answer in Welsh.']);
+    inOrder(short(frost, settings(), sad), ['PERMAFROST', frost.said, personalityWords(frost.base.p), 'quite sad', 'Talk as PERMAFROST', 'Sam', 'I keep bees.', 'Answer in Welsh.']);
   });
 
   it('short, names the strongest mood and no other', () => {
@@ -75,19 +75,21 @@ describe('who a daemon is', () => {
     const { mind: cfg } = settings();
     const at = (m: object) => full(frost, settings(), setValues(newMind(frost.base, now), { m }, now, cfg));
     const b = frost.base.m;
-    expect(full()).toMatch(/Asked about itself.*personality.*mood/s);
-    expect(full().split('Asked about itself')[1]).toContain(frost.said);
-    expect(at({ sad: b.sad + 6 })).toMatch(/Asked how it feels.*quite sad/s);
-    expect(at({ sad: b.sad + 6, companionship: b.companionship - 5 }).split('Asked how it feels')[1]).toContain('quite homesick');
-    expect(at({ glad: b.glad + 3, afraid: b.afraid + 3 }).split('Asked how it feels')[1]).toMatch(/one feeling.*a little glad and a little afraid/s);
-    expect(full().split('Asked how it feels')[1]).toContain('itself, at ease');
+    expect(full()).toMatch(/Asked who you are/);
+    const asked = (text: string) => text.split('Asked how you feel')[1];
+    expect(asked(at({ sad: b.sad + 6 }))).toContain('quite sad');
+    expect(asked(at({ sad: b.sad + 6, companionship: b.companionship - 5 }))).toContain('quite homesick');
+    expect(asked(at({ glad: b.glad + 3, afraid: b.afraid + 3 }))).toMatch(/one feeling.*a little glad and a little afraid/s);
+    expect(asked(full())).toContain('at ease');
+    expect(full()).not.toContain('itself'); // it would be said back as it is
+    expect(asked(at({ companionship: b.companionship + 6 }))).toContain('close to the person');
   });
 
   it('short, does too, and names the feeling several moods make', () => {
     const mind = setValues(newMind(frost.base, now), { m: { sad: frost.base.m.sad + 6, companionship: frost.base.m.companionship - 5 } }, now, settings().mind);
     expect(short(frost, settings(), mind)).toContain('quite homesick');
     expect(short()).toMatch(/at ease.*Asked how you feel/s);
-    expect(short()).toMatch(/Asked about yourself/);
+    expect(short()).toMatch(/Asked who you are/);
   });
 
   it('short, "you" is always the daemon, and never the person', () => {
@@ -99,7 +101,23 @@ describe('who a daemon is', () => {
     }
   });
 
+  // A real model said whatever was put in quotation marks as its own, word for word, to almost everything.
+  it('gives it no lines to recite: each of its words once, as what the person has read, and nothing in quotation marks', () => {
+    for (const d of DAEMONS) {
+      for (const text of [full(d), short(d)]) {
+        expect(text.split(d.said)).toHaveLength(2);
+        expect(text).not.toContain(`"${d.said}`);
+        expect(text).not.toMatch(/You say of yourself|Your INDEX entry says/);
+        expect(text).toMatch(/person has (already )?read/);
+        expect(text).toMatch(/don't say it back/);
+        expect(text).toMatch(/last thing (they|the person) said/);
+        expect(text).not.toMatch(/^\s*[-*\d]/m); // a list of rules makes it think aloud
+      }
+      expect(full(d).split(d.entry)).toHaveLength(d.entry === d.said ? 1 : 2);
+    }
+  });
+
   it('is given for every daemon', () => {
-    for (const d of DAEMONS) inOrder(full(d), [`You are ${d.name}`, d.said, `Speak as ${d.name}`]);
+    for (const d of DAEMONS) inOrder(full(d), [`You are ${d.name}`, d.said, `Talk with the person as ${d.name}`]);
   });
 });

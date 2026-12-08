@@ -1,7 +1,44 @@
 """The pretend Tiiny's shelf of models: what `demo` downloads, loads, unloads and deletes."""
 import unittest
 
+import json
+import urllib.error
+import urllib.request
+
+from tiinygate import standin
 from tiinygate.standin import Shelf
+
+
+class AsTheRealOneDoes(unittest.TestCase):
+    def ask(self, srv, path, body=None):
+        req = urllib.request.Request(srv.url + path, body and json.dumps(body).encode(), {"Authorization": "Bearer " + standin.KEY})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+
+    def start(self, **kw):
+        srv = standin.start(**kw)
+        self.addCleanup(srv.stop)
+        return srv
+
+    def test_a_chat_with_no_model_is_refused(self):
+        srv = self.start()
+        for more in ({}, {"model": ""}):
+            status, body = self.ask(srv, "/v1/chat/completions", {"messages": [], "stream": True, **more})
+            self.assertEqual(status, 400)
+            self.assertIn(b"model: Field required", body)
+        self.assertEqual(self.ask(srv, "/v1/chat/completions", {"messages": [], "stream": True, "model": "x"})[0], 200)
+
+    def test_the_openai_list_is_the_loaded_chat_models(self):
+        shelf = Shelf()
+        srv = self.start(shelf=shelf)
+        ids = lambda: [m["id"] for m in json.loads(self.ask(srv, "/v1/models")[1])["data"]]
+        shelf.here["Pretend/Voice-Design"] = shelf.now() - 60
+        self.assertEqual(ids(), ["Pretend/Model-1"])
+        shelf.do("stop", "Pretend/Model-1")
+        self.assertEqual(ids(), [])
 
 
 class ShelfTests(unittest.TestCase):

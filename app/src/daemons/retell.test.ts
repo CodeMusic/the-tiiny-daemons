@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Answers } from '../chat/answers';
 import { Runs, type Files } from '../commands/runs';
 import { Minds } from '../mind/minds';
@@ -20,8 +20,9 @@ let sql: Sql;
 let chats: Chats;
 let runs: Runs;
 let settings: Settings;
-let chatted: { allow: string, body: { messages: { role: string, content: string }[], model?: string } }[];
+let chatted: { allow: string, body: { messages: { role: string, content: string }[], model?: string, max_tokens?: number } }[];
 let reply: () => Response;
+let silent: ((signal: AbortSignal) => Promise<Response>) | null;
 let shownFirst: boolean[];
 let phone: ReturnType<typeof fakePhone>;
 
@@ -31,7 +32,7 @@ const gateway = () => new Gateway('http://localhost:1', 'k', {
     if (url.endsWith('/health')) return new Response('{"ok":true,"gateway":"tiiny-daemons"}');
     chatted.push({ allow: (init.headers as Record<string, string>)['X-Allow'], body: JSON.parse(init.body as string) });
     shownFirst.push(sql.all<{ state: string }>('SELECT state FROM runs').some((r) => r.state === 'done') && runs.rounds() > 0);
-    return reply();
+    return silent ? silent(init.signal!) : reply();
   },
 });
 const begin = async (mode: 'daemons' | 'regular' = 'daemons', job: Partial<Job> = {}) => {
@@ -48,6 +49,7 @@ beforeEach(() => {
   settings = { ...defaultSettings(), daemons: true, daemon: 343, away: { home: true, world: true, phone: true } };
   chatted = [];
   shownFirst = [];
+  silent = null;
   reply = () => said('Light. I felt it come.');
   phone = fakePhone((say) => { say('From the phone.'); return 'From the phone.'; });
   runs.onDone((message) => {
@@ -111,6 +113,29 @@ describe("a daemon says a command's result in its own way", () => {
     expect(sql.all('SELECT * FROM retellings')).toEqual([]);
   });
 
+  it('asks for a few sentences, and is cut off if it goes on and on', async () => {
+    reply = () => said('word '.repeat(1000));
+    const { thread } = await begin();
+    expect(chatted[0].body.max_tokens).toBeGreaterThan(100);
+    expect(chatted[0].body.max_tokens).toBeLessThan(500);
+    expect(chats.retold(thread)).toEqual([]);
+  });
+
+  it('is given up on before the gateway would leave the Tiiny for being silent (20 s)', async () => {
+    const signals: AbortSignal[] = [];
+    silent = (signal) => { signals.push(signal); return new Promise(() => {}); };
+    const { id } = await begin();
+    vi.useFakeTimers();
+    try {
+      const going = retellRun(id, { chats, runs, minds: new Minds(sql), gateway: gateway(), settings: { ...settings, away: { ...settings.away, phone: false } }, phone: null, model: async () => ({ model: 'own' }) });
+      await vi.advanceTimersByTimeAsync(19_000);
+      await going;
+      expect(signals.at(-1)!.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('is not history: no later ask has it, the request or the result; nothing is scored; no command starts', async () => {
     reply = () => said('lamp on please');
     const { thread } = await begin();
@@ -122,6 +147,14 @@ describe("a daemon says a command's result in its own way", () => {
     await settle();
     expect(chatted).toHaveLength(1);
     expect(sql.all('SELECT * FROM minds')).toEqual([]);
+  });
+
+  it('of something long, is told how it begins and how it ends', async () => {
+    await begin('daemons', { text: `It began. ${'x'.repeat(9000)} The filter needs cleaning.` });
+    const { content } = chatted[0].body.messages[1];
+    expect(content).toContain('It began.');
+    expect(content).toContain('The filter needs cleaning.');
+    expect(content.length).toBeLessThan(3500);
   });
 
   it('of something made, with no words, is told what kind of thing', async () => {

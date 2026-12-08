@@ -48,6 +48,7 @@ _UPSTREAM = {
     "agents": "/api/services",
     "connectors": "/v1/status",
     "running": "/api/v1/models/running",
+    "loaded": "/v1/models",  # the loaded chat models only; the gateway's own question, never a phone's path
     "music": "/v1/music/generate/wav",  # only the gateway's own song jobs go here, never a phone's path
 }
 

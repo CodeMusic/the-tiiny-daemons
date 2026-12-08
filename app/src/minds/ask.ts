@@ -4,8 +4,8 @@ import { CutOff, readSse, within, type Delta } from '../net/sse';
 import { PhoneFault } from './phone';
 
 export type Turn = { role: 'user' | 'assistant', content: string };
-/** `shortSystem` is for a mind too small for `system`. `model` "" is whichever; `thinking` undefined is the model's own way. `maxTokens` is not the phone's AI's to keep to. */
-export type Question = { system: string, shortSystem: string, messages: Turn[], model: string, task: Task, thinking?: boolean, maxTokens?: number };
+/** `shortSystem` is for a mind too small for `system`. `model` "" is whichever; `thinking` undefined is the model's own way. `maxTokens` and `temperature` (undefined is the model's own) are not the phone's AI's to keep to. */
+export type Question = { system: string, shortSystem: string, messages: Turn[], model: string, task: Task, thinking?: boolean, maxTokens?: number, temperature?: number };
 /** A piece of an answer; `by`, said once as it begins, is who gives it ("tiiny", "phone", or another mind's name). */
 export type Heard = Delta & { by?: string };
 export type AskMind = (question: Question, onDelta: (d: Heard) => void, signal: AbortSignal) => Promise<{ text: string, by: string }>;
@@ -14,9 +14,9 @@ const BEGIN_MS = 120_000; // the gateway may take about 100 s choosing who answe
 const REACH_MS = 6_000; // but says at once that it is there
 
 export const askGateway = (gateway: Gateway, allow: Allow, { beginMs = BEGIN_MS, reachMs = REACH_MS } = {}): AskMind => async (question, onDelta, signal) => {
-  const { system, model, thinking, task, maxTokens } = question;
+  const { system, model, thinking, task, maxTokens, temperature } = question;
   const messages: ChatMessage[] = [...(system ? [{ role: 'system' as const, content: system }] : []), ...question.messages];
-  const request = { messages, ...(model ? { model } : {}), ...(thinking === undefined ? {} : { thinking_enabled: thinking }), ...(maxTokens === undefined ? {} : { max_tokens: maxTokens }) };
+  const request = { messages, ...(model ? { model } : {}), ...(thinking === undefined ? {} : { thinking_enabled: thinking }), ...(maxTokens === undefined ? {} : { max_tokens: maxTokens }), ...(temperature === undefined ? {} : { temperature }) };
   const connection = new AbortController();
   try {
     const { mind, body } = await within(() => Promise.race([

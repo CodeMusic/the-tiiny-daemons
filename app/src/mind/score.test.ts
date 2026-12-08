@@ -52,6 +52,12 @@ describe("the model's score", () => {
 });
 
 describe('it never keeps the Tiiny long', () => {
+  it('asks for the likeliest answer, not a lively one', async () => {
+    let question: Question | null = null;
+    await score(async (q) => { question = q; return { text: '{}', by: '' }; }, mind, 'a', 'b');
+    expect(question!.temperature).toBe(0);
+  });
+
   it('asks for few words', async () => {
     let most: number | undefined;
     await score(async (q) => { most = q.maxTokens; return { text: '{}', by: '' }; }, mind, 'a', 'b');
@@ -100,6 +106,22 @@ describe('asking for it', () => {
     expect(q.system).toMatch(/JSON/);
     for (const axis of ['glad', 'mad', 'sad', 'afraid', 'companionship', 'belonging', 'engagement', 'excitement']) expect(q.system).toContain(axis);
     expect((await asked(mind, 'x'.repeat(50_000), 'y'.repeat(50_000))).messages[0].content.length).toBeLessThan(5000);
+  });
+
+  it("judges what the person said, not what the daemon made of it, and expects most talk to change nothing", async () => {
+    const { system } = await asked();
+    expect(system).toMatch(/judge the person's words, never the answer/);
+    const shown = [...system.matchAll(/\{"shifts".*?\}, "why".*?\}/g)].map(([json]) => JSON.parse(json));
+    expect(shown.map((s) => Object.keys(s.shifts).length)).toEqual([0, 2]); // the first that it is shown changes nothing
+    for (const plain of ['greeting', 'question', 'how it feels']) expect(system.slice(0, system.indexOf('{"shifts"'))).toContain(plain);
+  });
+
+  it('says which way the plainest things move it', async () => {
+    const { system } = await asked();
+    expect(system).toMatch(/dark makes it more afraid/);
+    expect(system).toMatch(/made safe, less/);
+    expect(system).toMatch(/left makes it lonely/);
+    expect(system).toMatch(/Praise makes it glad/);
   });
 
   it('has the newest of what was said, if that is long', async () => {

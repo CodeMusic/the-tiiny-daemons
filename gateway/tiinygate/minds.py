@@ -35,10 +35,16 @@ RECENT_S = 600
 CHECK_CACHE_S = 15
 STATUS_TOTAL_S = 2.8
 STATUS_ONE_S = 2.0
+LOADED_KEEP_S = 10  # how long the loaded model is remembered
+LOADED_MAX = 1024 * 1024
 
 
 class Cancelled(Exception):
     """The phone hung up while the gateway was still choosing."""
+
+
+class NoModel(Exception):
+    """No chat model is loaded on the Tiiny."""
 
 
 @dataclass(frozen=True)
@@ -96,7 +102,7 @@ def chat_path(target: Target) -> str:
 
 
 def request_for(target: Target, request: dict) -> bytes:
-    """The Tiiny gets the request as the phone made it. Another mind gets only the ordinary OpenAI fields, its own model."""
+    """The Tiiny gets the request as the phone made it (with a model: Loaded). Another mind gets only the ordinary OpenAI fields, its own model."""
     if target.kind == "tiiny":
         return json.dumps(request).encode("utf-8")
     out = {k: request[k] for k in KEEP_FIELDS if k in request}
@@ -167,6 +173,41 @@ class Scan:
             if delta.get("tool_calls") or delta.get("function_call") or ch.get("finish_reason"):
                 return "words"
         return None
+
+
+class Loaded:
+    """The chat model loaded on the Tiiny, for a request that names none (the Tiiny refuses those: 400, "model: Field
+    required"). Only ever looked for: nothing is started or loaded."""
+
+    def __init__(self, keep_s: float = LOADED_KEEP_S, now: Callable[[], float] = time.monotonic):
+        self.keep_s, self._now = keep_s, now
+        self._known: Optional[Tuple[str, str, float]] = None  # the Tiiny's address, the model, and when it was seen
+
+    def forget(self) -> None:
+        self._known = None
+
+    def model(self, target: Target, timeout: float, opened=None) -> str:
+        """Its id. NoModel if there is none, UpstreamError if the Tiiny does not say."""
+        known = self._known
+        if known and known[0] == target.url and self._now() - known[2] < self.keep_s:
+            return known[1]
+        up = upstream.ask(target.url, target.key, "GET", routes.upstream_path(routes.Route("chat", "loaded")),
+                          timeout=timeout, opened=opened)
+        try:
+            if up.status != 200:
+                raise NoModel()
+            found = json.loads(up.read_all(LOADED_MAX))
+        except (ValueError, RecursionError):
+            raise NoModel()
+        finally:
+            up.close()
+        rows = found.get("data") if isinstance(found, dict) else None
+        for row in rows if isinstance(rows, list) else []:
+            ident = row.get("id") if isinstance(row, dict) else None
+            if isinstance(ident, str) and ident and row.get("supports_chat") is not False:
+                self._known = (target.url, ident, self._now())
+                return ident
+        raise NoModel()
 
 
 class Stream:
@@ -244,14 +285,15 @@ class PendingStream(Stream):
 class _Attempt:
     """One target, asked on a thread of its own so that the gateway can go on keeping time (and be hung up on)."""
 
-    def __init__(self, target: Target, body: bytes, connect_s: float, read_s: float, final: bool, speech: bool = False):
-        self.target, self.final, self._read_s, self._speech = target, final, read_s, speech
+    def __init__(self, target: Target, request: dict, connect_s: float, read_s: float, final: bool, speech: bool,
+                 loaded: Loaded):
+        self.target, self.final, self._read_s, self._speech, self._loaded = target, final, read_s, speech, loaded
         self.results: "queue.Queue" = queue.Queue()
         self._lock = threading.Lock()
         self._abandoned = False
         self._up = None
         self._sock = None  # known before the reply's headers are, so an answer still awaited can be cut off
-        threading.Thread(target=self._go, args=(body, connect_s), daemon=True).start()
+        threading.Thread(target=self._go, args=(request, connect_s), daemon=True).start()
 
     def _deliver(self, item) -> None:
         with self._lock:
@@ -274,11 +316,19 @@ class _Attempt:
         except (OSError, AttributeError):
             pass
 
-    def _go(self, body: bytes, connect_s: float) -> None:
+    def _go(self, request: dict, connect_s: float) -> None:
         t = self.target
         try:
+            if t.kind == "tiiny" and not self._speech and not request.get("model"):
+                request = dict(request, model=self._loaded.model(t, min(connect_s, FIRST_BYTE_S), self._opened))
+                with self._lock:
+                    if self._abandoned:
+                        return
+            body = speech_body(t, request) if self._speech else request_for(t, request)
             up = upstream.ask(t.url, t.key, "POST", speech_path(t) if self._speech else chat_path(t), body,
                               timeout=connect_s, opened=self._opened)
+        except NoModel:
+            return self._deliver(("fail", "nomodel"))
         except Exception:  # whatever went wrong, the text of it stays here: it may hold the key
             return self._deliver(("fail", "unreachable"))
         with self._lock:
@@ -369,7 +419,7 @@ def _answer_of(up, mind: str, tried) -> Stream:
 def run(targets: List[Target], request: dict, first_byte_s: float = FIRST_BYTE_S, *,
         gone: Optional[Callable[[], bool]] = None, budget_s: float = CHOOSE_BUDGET_S,
         final_s: float = WAIT_ON_S, read_s: float = WAIT_ON_S, speech: bool = False,
-        commit_s: float = COMMIT_S) -> Tuple[Target, Stream]:
+        commit_s: float = COMMIT_S, loaded: Optional[Loaded] = None) -> Tuple[Target, Stream]:
     """Ask the targets in turn for one chat; return (the one that answered, its stream). The answerer is the first to
     send words, and once words have begun nobody else is asked. Refused, unreachable or silent for first_byte_s
     (no words: keep-alives and role-only chunks are not words) goes on to the next, closing the one left.
@@ -383,11 +433,14 @@ def run(targets: List[Target], request: dict, first_byte_s: float = FIRST_BYTE_S
     budget_s + commit_s away. A speech request cannot be kept alive that way: its last target is waited on for final_s,
     and a target that starts out of time (and is not last) is skipped.
 
+    A chat that names no model is asked of the Tiiny with the one loaded there; with none loaded, it goes on to the next.
+
     If everyone fails, the last refusal that had an answer is returned (to be relayed), else UpstreamError. Raises
     Cancelled if gone() says the phone has hung up. With speech=True the first audio byte is the start, and the
     answer keeps the mind's own length and content type."""
     begin = time.monotonic()
     deadline = begin + budget_s
+    loaded = loaded or Loaded()
     tried: List[str] = []
     held: Optional[Tuple[Target, Stream]] = None
     for i, t in enumerate(targets):
@@ -399,8 +452,7 @@ def run(targets: List[Target], request: dict, first_byte_s: float = FIRST_BYTE_S
             continue
         committing = last or out_of_time
         wait_s = (final_s if speech else commit_s) if committing else first_byte_s
-        body = speech_body(t, request) if speech else request_for(t, request)
-        attempt = _Attempt(t, body, final_s if committing else first_byte_s, read_s, committing, speech)
+        attempt = _Attempt(t, request, final_s if committing else first_byte_s, read_s, committing, speech, loaded)
         item = attempt.wait(wait_s, gone)
         if item is None:
             if committing and not speech:
@@ -411,6 +463,8 @@ def run(targets: List[Target], request: dict, first_byte_s: float = FIRST_BYTE_S
             return t, Stream(200, item[1].content_type, item[1].length if speech else None, name, up=item[1],
                              head=item[2], tried=tried)
         if kind == "status":
+            if t.kind == "tiiny":
+                loaded.forget()  # it may be because another model is loaded now
             answer = _answer_of(item[1], name, tried)
             code = answer.status
             # a mind that was sent a speech body the gateway rewrote may be refusing the rewrite, not the request

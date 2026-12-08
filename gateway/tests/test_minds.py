@@ -229,6 +229,64 @@ class Falling(harness.Home):
         self.chat({"X-Task": "bogus"})
         self.assertEqual(json.loads(self.alpha.requests[1][3])["model"], "alpha-think")
 
+    # ---- no model named: the one that is loaded ----
+    def nameless(self, headers=None, **req):
+        return self.ask("POST", "/v1/chat/completions", dict(messages=[{"role": "user", "content": "hi"}], stream=True, **req), headers)
+
+    def models_asked(self):
+        return [json.loads(r[3])["model"] for r in self.tiiny.seen("/v1/chat/completions")]
+
+    def test_with_no_model_named_the_loaded_one_is(self):
+        for req in ({}, {"model": ""}, {"model": None}):
+            status, h, body = self.nameless(**req)
+            self.assertEqual((status, h["x-mind"]), (200, "tiiny"), req)
+            self.assertIn(b"Hel", body)
+        self.assertEqual(self.models_asked(), ["Pretend/Model-1"] * 3)
+        self.assertEqual(len(self.tiiny.seen("/v1/models")), 1)  # remembered for a moment
+        self.assertEqual({r[0] for r in self.tiiny.requests if r[1] != "/v1/chat/completions"}, {"GET"})
+
+    def test_what_is_remembered_is_soon_looked_for_again(self):
+        self.gate.loaded.keep_s = 0
+        self.nameless()
+        self.tiiny.loaded = [{"id": "Pretend/Other", "supports_chat": True}]
+        self.nameless()
+        self.assertEqual(self.models_asked(), ["Pretend/Model-1", "Pretend/Other"])
+
+    def test_a_refusal_forgets_what_was_remembered(self):
+        self.nameless()
+        self.tiiny.refuse = (503, {"error": "gone"})
+        self.assertEqual(self.nameless()[1]["x-mind"], "Alpha")
+        self.tiiny.refuse, self.tiiny.loaded = None, [{"id": "Pretend/Other"}]
+        self.nameless()
+        self.assertEqual(self.models_asked()[-1], "Pretend/Other")
+
+    def test_the_model_the_phone_names_is_the_one_asked(self):
+        self.chat()
+        self.assertEqual(self.models_asked(), ["phone-model"])
+        self.assertEqual(self.tiiny.seen("/v1/models"), [])
+
+    def test_a_loaded_model_that_cannot_chat_is_passed_over(self):
+        self.tiiny.loaded = [{"id": "Pretend/Voice", "supports_chat": False}, {"id": 7}, "x", {"id": "Pretend/Talks"}]
+        self.nameless()
+        self.assertEqual(self.models_asked(), ["Pretend/Talks"])
+
+    def test_with_nothing_loaded_the_next_mind_is_asked_and_nothing_is_started(self):
+        for loaded in ([], [{"id": "Pretend/Voice", "supports_chat": False}], None):  # None: the list itself makes no sense
+            self.tiiny.loaded = loaded
+            status, h, body = self.nameless()
+            self.assertEqual((status, h["x-mind"]), (200, "Alpha"), loaded)
+            self.assertEqual(self.nameless({"X-Allow": "tiiny"})[0], 502, loaded)
+        self.assertEqual({(r[0], r[1]) for r in self.tiiny.requests}, {("GET", "/v1/models")})
+        self.assertIn("tiiny:nomodel", "\n".join(self.logged(1)))
+
+    def test_a_tiiny_that_will_not_say_what_is_loaded_is_left_like_any_silent_one(self):
+        self.tiiny.models_quiet_s = 2
+        t0 = time.monotonic()
+        self.assertEqual(self.nameless()[1]["x-mind"], "Alpha")
+        self.assertLess(time.monotonic() - t0, 1.5)
+        time.sleep(2)
+        self.assertEqual(self.tiiny.seen("/v1/chat/completions"), [])  # let go of, it is not asked later
+
     def test_all_refused_says_what_the_last_one_said(self):
         self.tiiny.refuse = (503, {"error": "tiiny busy"})
         self.alpha.refuse = (429, {"error": "alpha busy"})

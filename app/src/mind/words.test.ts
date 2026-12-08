@@ -67,7 +67,7 @@ describe('feeling', () => {
     expect(feeling(feel({ sad: 1.6 }), 0, cfg)).toEqual({ off: [], words: 'itself, at ease' });
     expect(feeling(feel({ sad: 1.99, glad: -1.99 }), 0, cfg).words).toBe('itself, at ease');
     expect(feeling(feel({ sad: 2 }), 0, cfg).words).toBe('a little sad');
-    expect(moodWords(feel({ sad: 1.6 }), 0, cfg)).toContain('itself, at ease');
+    expect(moodWords(feel({ sad: 1.6 }), 0, cfg)).toContain('at ease');
   });
   it('one axis off base names that axis, with its degree', () => {
     expect(feeling(feel({ sad: 2 }), 0, cfg)).toEqual({ off: ['sad'], words: 'a little sad' });
@@ -126,21 +126,38 @@ describe('feeling', () => {
 
 describe('moodWords', () => {
   it('at base, says so', () => {
-    expect(moodWords(feel({}), 0, cfg)).toContain('itself, at ease');
+    expect(moodWords(feel({}), 0, cfg)).toBe('Your mood now: at ease.');
   });
-  it('lists each mood that is off, and says to let it show rather than announce it', () => {
+  it('is said to the daemon: "you" is always it, and never the person', () => {
+    for (const a of AXES) for (const v of [-9, 9]) {
+      const s = moodWords({ ...feel({ [a]: v }), thought: { axis: a, why: 'a song', rounds: 3, since: 0 } }, 0, cfg);
+      expect(s).not.toMatch(/\b(it|its|itself)\b|(with|to) you\b/i);
+      expect(s).toContain('a song');
+    }
+  });
+  it('says how each of the two strongest shows in the way it talks', () => {
+    const ways = new Set<string>();
+    for (const a of AXES) for (const v of [-9, 9]) ways.add(/You talk (.+?)\./.exec(moodWords(feel({ [a]: v }), 0, cfg))![1]);
+    expect(ways.size).toBe(16);
+    const way = (m: Mind) => /You talk (.+?)\./.exec(moodWords(m, 0, cfg))![1];
+    const [sad, afraid, glad] = [way(feel({ sad: 9 })), way(feel({ afraid: 9 })), way(feel({ glad: 9 }))];
+    const three = way(feel({ glad: 3, afraid: 8, sad: 5 }));
+    expect(three).toContain(sad);
+    expect(three.indexOf(afraid)).toBe(0); // the strongest first
+    expect(three).not.toContain(glad);
+  });
+  it('lists each mood that is off', () => {
     const s = moodWords(feel({ sad: 6, companionship: -5, glad: 1 }), 0, cfg);
     expect(s).toContain('quite sad');
     expect(s).toContain('quite lonely');
     expect(s).not.toContain('glad');
-    expect(s).toMatch(/without announcing it|not announce/);
   });
   it('includes the thought it is stuck on and why, while it lasts', () => {
     const m = push(feel({ afraid: 5 }, ZERO), { afraid: 3 }, 'the footsteps behind it on the stairs', false, 0, cfg);
     expect(m.thought).not.toBeNull();
     const s = moodWords(m, 2 * H, cfg);
     expect(s).toContain('the footsteps behind it on the stairs');
-    expect(s).toMatch(/stuck on|cannot stop/);
+    expect(s).toMatch(/keep thinking/);
     expect(s).toContain('afraid');
   });
   it('says nothing of a thought whose mood is back near base, and never a raw axis name', () => {

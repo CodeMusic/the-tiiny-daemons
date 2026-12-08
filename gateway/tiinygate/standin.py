@@ -83,6 +83,11 @@ class Shelf:
                             "tags": [{"tag_name": m["display_name"], "size": m["size"], "status": status, "progress": progress}]})
             return out
 
+    def loaded(self):
+        """The loaded models that can chat."""
+        return [{"id": m["id"], "type": m["type"], "supports_chat": True} for m in self.models(False)
+                if m["status"] == "running" and m["type"] in ("Text Generation", "Image-Text-to-Text")]
+
     def running(self):
         return [ident for ident, since in self.here.items() if since is not None]
 
@@ -146,6 +151,8 @@ class Standin(ThreadingHTTPServer):
         self.speech_cut = False  # send some audio, then hang up on a promised length
         self.music = None  # bytes the music route returns; None: no music model is loaded (503)
         self.shelf = None  # a Shelf: models that come and go; None: always the same one
+        self.loaded = [{"id": MODEL["id"], "supports_chat": True}]  # what /v1/models lists, when there is no shelf
+        self.models_quiet_s = 0.0  # silence before that list
         self.busy = {}  # model -> chats it is answering now
         self.lock = threading.Lock()
 
@@ -249,7 +256,9 @@ class _Handler(BaseHTTPRequestHandler):
             if path == "/api/v1/models/":
                 return self._reply(200, {"object": "list", "data": [MODEL]})
             if path == "/v1/models":
-                return self._reply(200, {"object": "list", "data": [{"id": "Pretend/Model-1"}]})
+                if not self._hold(srv.models_quiet_s):
+                    return
+                return self._reply(200, {"object": "list", "data": srv.loaded})
             if path == "/api/v1/models/running":
                 return self._reply(200, {"running": [MODEL["id"]], "pending": []})
             if path == "/api/v1/models/online_models":
@@ -262,9 +271,11 @@ class _Handler(BaseHTTPRequestHandler):
             if path == "/v1/chat/completions":
                 if srv.head_quiet_s and not self._hold(srv.head_quiet_s):
                     return
+                ident = json.loads(body).get("model")
+                if not ident:  # as the real one does
+                    return self._reply(400, {"error": {"message": "model: Field required"}})
                 if srv.refuse:
                     return self._reply(srv.refuse[0], srv.refuse[1])
-                ident = json.loads(body).get("model") or MODEL["id"]
                 with srv.lock:
                     srv.busy[ident] = srv.busy.get(ident, 0) + 1
                 try:
@@ -291,6 +302,7 @@ class _Handler(BaseHTTPRequestHandler):
         shelf = self.server.shelf
         if self.command == "GET":
             return {"/api/v1/models/": lambda: (200, {"object": "list", "data": shelf.models(self.path != path)}),
+                    "/v1/models": lambda: (200, {"object": "list", "data": shelf.loaded()}),
                     "/api/v1/models/online_models": lambda: (200, shelf.store()),
                     "/api/v1/models/running": lambda: (200, {"running": shelf.running(), "pending": []}),
                     "/api/v1/npu/status": lambda: (200, shelf.npu(dict(self.server.busy)))}.get(path, lambda: None)()
