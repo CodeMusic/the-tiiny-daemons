@@ -1,12 +1,12 @@
 // What is heard: a file, or words in this iPhone's own voice. A person pressed for it, so it is heard with the ring switch on silent too,
-// and whatever else is playing waits. One thing that pauses it (a call, headphones taken out) ends it.
+// and whatever else is playing waits. A call, or headphones taken out, ends it (running.ts).
 import { createAudioPlayer, setAudioModeAsync, setIsAudioActiveAsync, type AudioStatus } from 'expo-audio';
 import * as Speech from 'expo-speech';
 
-import { sayable } from '../../vendor/companion/src/machine/say';
 import { CutOff } from '../net/sse';
 import { clipUri } from '../store/media';
 import type { Sound } from './speak';
+import { sayable } from './words';
 
 const LOAD_MS = 8_000; // it is on this phone: longer, and it can't be played
 const NEAR_S = 0.4; // this close to its end, paused is ended

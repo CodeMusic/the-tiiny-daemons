@@ -30,8 +30,8 @@ describe('asking for a voice', () => {
   });
   it('makes every string sayable itself, whatever it is given', async () => {
     const { gateway, calls } = home(() => audio());
-    await askVoice(gateway, away)('I am a DAEMON.', "A daemon's voice.", 'm', never);
-    expect(calls[0].body).toMatchObject({ input: 'I am a Daymon.', instructions: "A daymon's voice." });
+    await askVoice(gateway, away)('I am a DAEMON.', "A daemon's voice, daemon_like.", 'm', never);
+    expect(calls[0].body).toMatchObject({ input: 'I am a Daymon.', instructions: "A daymon's voice, daymon like." });
   });
   it('goes only where Settings lets a chat go', async () => {
     const allow = async (part: Partial<typeof away>) => {

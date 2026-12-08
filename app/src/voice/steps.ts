@@ -1,6 +1,7 @@
 // Getting the Tiiny ready to speak: its voice downloaded, then loaded, each only once a person on an owner's phone has said so. Nothing is
 // ever unloaded here.
 import type { Gateway, Model, Npu } from '../net/gateway';
+import { within } from '../net/sse';
 import type { Keep, Settings } from '../store/settings';
 import { loadModel, unsure, whyNot } from '../tiiny/actions';
 import { listOf } from '../tiiny/list';
@@ -23,6 +24,8 @@ type Using = Pick<Settings, 'models' | 'kind'>;
 
 const TRIED = 'voice-tried';
 const LOAD_MS = 180_000;
+const LIST_MS = 8_000; // longer, and speaking is simply tried: that soon finds whether anybody is there
+const MORE_MS = 4_000; // for what is only good to know
 
 // DRAFT, both.
 const STOPPED = 'The voice stopped downloading before it had finished.';
@@ -33,7 +36,8 @@ export class Steps {
   readonly #keep: Keep;
   readonly #told = new Set<() => void>();
   #now: Notice | null = null;
-  #asking = false;
+  #asking = false; // a person is being asked
+  #listing: Promise<Model[]> | null = null;
   #working = false; // downloading, loading, or watching either
 
   constructor(home: Home, keep: Keep) {
@@ -48,30 +52,45 @@ export class Steps {
     return () => { this.#told.delete(tell); };
   };
 
-  /** Speaking is wanted: the model to ask for it, or null, the next step having been offered. One that can't be told of is tried. */
-  async press(using: Using, ask: Asker): Promise<string | null> {
-    if (this.#asking) return null;
+  /**
+   * Speaking is wanted: the model to ask for it, or null, the next step having been offered. One that can't be told of is tried. Once the
+   * signal comes it is no longer wanted, and nobody is asked anything; but a yes to what was asked already still counts.
+   */
+  async press(using: Using, ask: Asker, signal?: AbortSignal): Promise<string | null> {
+    const models = await within(() => this.#list(), LIST_MS, signal).catch(() => null);
+    if (signal?.aborted) return null;
+    const { id, state } = voiceIn(models ?? [], using);
+    if (!models) return using.models.voice || id;
+    if (state === 'loaded') {
+      this.#tried();
+      if (!this.#working) this.#show(null);
+      return id;
+    }
+    if (state === 'coming') void this.#watch(id);
+    else if (state === 'loading') void this.#load(id, false);
+    else if (using.kind !== 'owner') ask.owner();
+    else if (state === 'absent' || state === 'failed') {
+      const size = await this.#size(id, signal);
+      if (await this.#yes(() => ask.download(size), signal)) void this.#download(id);
+    } else if (!await this.#fits(id, models, signal)) {
+      if (!signal?.aborted) this.#show({ is: 'room', id });
+    } else if (await this.#yes(() => ask.load(), signal)) void this.#load(id);
+    return null;
+  }
+
+  async #yes(ask: () => Promise<boolean>, signal?: AbortSignal): Promise<boolean> {
+    if (signal?.aborted || this.#asking) return false;
     this.#asking = true;
     try {
-      const models = await listOf(this.#home).fresh().catch(() => null);
-      const { id, state } = voiceIn(models ?? [], using);
-      if (!models) return using.models.voice || id;
-      if (state === 'loaded') {
-        this.#tried();
-        if (!this.#working) this.#show(null);
-        return id;
-      }
-      if (state === 'coming') void this.#watch(id);
-      else if (state === 'loading') void this.#load(id, false);
-      else if (using.kind !== 'owner') ask.owner();
-      else if (state === 'absent' || state === 'failed') {
-        if (await ask.download(await this.#size(id))) void this.#download(id);
-      } else if (!await this.#fits(id, models)) this.#show({ is: 'room', id });
-      else if (await ask.load()) void this.#load(id);
-      return null;
+      return await ask();
     } finally {
       this.#asking = false;
     }
+  }
+
+  /** The Tiiny's models: asked for once, for however many presses. */
+  #list(): Promise<Model[]> {
+    return this.#listing ??= listOf(this.#home).fresh().finally(() => { this.#listing = null; });
   }
 
   /** The person has said to load it, if it fits. */
@@ -123,13 +142,13 @@ export class Steps {
     this.#show(this.#keep.get(TRIED) ? null : { is: 'try' });
   }
 
-  async #size(id: string): Promise<number | null> {
-    const row = (await this.#home.store().catch(() => [])).find((m) => m.model_id === id);
+  async #size(id: string, signal?: AbortSignal): Promise<number | null> {
+    const row = (await within(() => this.#home.store(), MORE_MS, signal).catch(() => [])).find((m) => m.model_id === id);
     return row ? sizeOf(row) : null;
   }
 
-  async #fits(id: string, models: Model[]): Promise<boolean> {
-    const full = await this.#home.npu().catch((): Npu => ({}));
+  async #fits(id: string, models: Model[], signal?: AbortSignal): Promise<boolean> {
+    const full = await within(() => this.#home.npu(), MORE_MS, signal).catch((): Npu => ({}));
     return roomFor(full, models.find((m) => m.id === id) ?? { id }, models).fits;
   }
 

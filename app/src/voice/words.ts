@@ -1,12 +1,18 @@
 // What is said aloud of an answer, in pieces short enough that the first can be playing while the next is made. Every one has passed
 // sayable(): DAEMONS is said DAY-mons.
-import { sayable } from '../../vendor/companion/src/machine/say';
+import { sayable as respelled } from '../../vendor/companion/src/machine/say';
 import { blocks } from '../chat/blocks';
 
 const MOST = 240; // letters in a piece: about fifteen seconds of speech
 const FIRST = 100; // in the first, unless its first sentence is longer
 
 export const piecesOf = (text: string): string[] => grouped(sentences(sayable(plain(text))).flatMap(short)).filter((p) => WORDS.test(p));
+
+/** The companion's sayable(), which knows a word only where it stands alone: so it is made to. Nothing is given to a voice but through this. */
+export const sayable = (text: string): string => respelled(text.replace(UNSEEN, '').replace(/_+/g, ' ').replace(JOINED, '$& '));
+
+const UNSEEN = /[\u00ad\u200b\u200c\u2060\ufeff]/g; // may stand inside a word
+const JOINED = /(?:[Dd]aemon|[Dd]aemicom|[Ss]hew-?[Ss]tone)s?(?=[A-Z\d])|(?:DAEMON|DAEMICOM|SHEW-?STONE)S?(?=\d)/g; // daemonCore, DAEMON2
 
 const WORDS = /[0-9A-Za-zÀ-῿Ⰰ-ⷿ぀-퟿豈-﷿０-ￜ]/;
 const ENDED = /[.!?…:;,。！？]["'”’)\]」』）]*$/;

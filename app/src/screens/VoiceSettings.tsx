@@ -12,6 +12,7 @@ import type { Settings } from '../store/settings';
 import { listOf } from '../tiiny/list';
 import { suggested } from '../tiiny/models';
 import { themed } from '../theme/use';
+import { making } from '../voice/making';
 import { newVoice, RECIPE_MOST } from '../voice/recipe';
 import { Button, confirm, Line, Section } from './parts';
 import { Sheet } from './Sheet';
@@ -28,12 +29,11 @@ export function VoiceSettings({ up, gateway, settings, daemon, onClose }: Props)
   );
 }
 
-const making = new Set<number>(); // daemons a voice is being made for, though this be closed meanwhile
-
 function One({ gateway, settings, daemon }: Pick<Props, 'gateway' | 'settings'> & { daemon: Daemon }) {
   const styles = useStyles();
   const own = useSyncExternalStore(voices.subscribe, () => voices.own(daemon));
-  const [busy, setBusy] = useState(making.has(daemon.id));
+  const busy = useSyncExternalStore(making.subscribe, () => making.busy(daemon.id));
+  const ended = useSyncExternalStore(making.subscribe, () => making.ended(daemon.id));
   const [typed, setTyped] = useState<string | null>(null); // while it is being written, it is as it was typed
 
   const [anew, setAnew] = useState(0); // a box that new words are put in doesn't grow to fit them: a new one does
@@ -47,25 +47,18 @@ function One({ gateway, settings, daemon }: Pick<Props, 'gateway' | 'settings'> 
   };
 
   const make = async () => {
-    if (making.has(daemon.id)) return;
+    if (busy) return;
     if (own !== null && !await confirm('Make a new voice?', 'It takes the place of the one written here.', 'Make a new voice')) return;
-    making.add(daemon.id);
-    setBusy(true);
-    try {
+    setTyped(null);
+    const work = async () => {
       const models = await listOf(gateway).fresh().catch(() => null);
       const able = thinkers(models ?? []);
       const large = able.find((m) => m.id === settings.models.large) ?? suggested('large', models ?? []);
       const thinking = canSwitchThinking(large) ? false : undefined;
       const made = await newVoice(daemon, { ask: askMinds(gateway, settings.away, phoneMind), model: large?.id ?? '', thinking, voices });
-      setTyped(null);
-      setAnew((n) => n + 1);
       if (!made) Alert.alert('No new voice', `No new voice came for ${daemon.name}. Try again in a while.`);
-    } catch {
-      Alert.alert('Not kept', "This iPhone couldn't keep that. Check that it has room left.");
-    } finally {
-      making.delete(daemon.id);
-      setBusy(false);
-    }
+    };
+    await making.make(daemon.id, work).catch(() => Alert.alert('Not kept', "This iPhone couldn't keep that. Check that it has room left."));
   };
 
   const original = async () => {
@@ -80,7 +73,7 @@ function One({ gateway, settings, daemon }: Pick<Props, 'gateway' | 'settings'> 
     <>
       <Section title={`How ${daemon.name} sounds`} note="Your Tiiny makes the voice from these words, so change them as you like. With none, it has its original voice.">
         <TextInput
-          key={anew} style={styles.words} accessibilityLabel={`How ${daemon.name} sounds`} value={typed ?? voices.recipe(daemon)} editable={!busy} multiline scrollEnabled={false} maxLength={RECIPE_MOST}
+          key={`${anew} ${ended}`} style={styles.words} accessibilityLabel={`How ${daemon.name} sounds`} value={(busy ? null : typed) ?? voices.recipe(daemon)} editable={!busy} multiline scrollEnabled={false} maxLength={RECIPE_MOST}
           onFocus={() => setTyped(voices.recipe(daemon))} onBlur={() => setTyped(null)}
           onChangeText={(words) => {
             setTyped(words);

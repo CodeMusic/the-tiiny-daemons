@@ -21,15 +21,17 @@ export class Answers {
   readonly #chats: Chats;
   readonly #saveMs: number;
   readonly #showMs: number;
+  readonly #onAsk: () => void;
   readonly #going = new Map<number, Going>(); // by conversation
   readonly #whys = new Map<number, string>(); // by message
   readonly #told = new Set<() => void>();
   #rounds = 0;
 
-  constructor(chats: Chats, { saveMs = 700, showMs = 80 } = {}) {
+  constructor(chats: Chats, { saveMs = 700, showMs = 80, onAsk = () => {} } = {}) {
     this.#chats = chats;
     this.#saveMs = saveMs;
     this.#showMs = showMs;
+    this.#onAsk = onAsk;
   }
 
   /** Says this in the conversation, and asks for an answer. Nothing, if one is still coming. */
@@ -81,6 +83,7 @@ export class Answers {
     const going: Going = { live, shown: live, replaces, unsaved: false, stop: new AbortController() };
     this.#going.set(thread, going);
     this.#whys.delete(id);
+    this.#onAsk();
     this.#round();
 
     const heard = (d: Heard) => {

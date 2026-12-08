@@ -1,15 +1,15 @@
 // Words to be spoken, sent to the gateway: the Tiiny's voice, or another that Settings allows.
-import { sayable } from '../../vendor/companion/src/machine/say';
 import { allowed } from '../minds/chain';
 import type { Gateway } from '../net/gateway';
 import { CutOff, within } from '../net/sse';
 import type { Settings } from '../store/settings';
+import { sayable } from './words';
 
 /** `by` is who spoke: "tiiny", or a home mind's name. */
 export type Spoken = { audio: Uint8Array, ext: string, by: string };
 export type AskVoice = (input: string, recipe: string, model: string, signal: AbortSignal) => Promise<Spoken>;
 
-const BEGIN_MS = 120_000; // nothing is sent until there is sound, and a tunnel gives up at 125 s
+const BEGIN_MS = 40_000; // nothing is sent until there is sound; longer, and the person is better served by the iPhone's voice
 const REACH_MS = 6_000; // but the gateway says at once that it is there
 const IDLE_MS = 45_000;
 const MOST = 24e6; // bytes: far more than a piece ever is

@@ -282,3 +282,18 @@ describe('being told', () => {
     expect(told).toBe(before);
   });
 });
+
+it('says when one is asked for, the first time or again, and not when none is', async () => {
+  let begun = 0;
+  answers = new Answers(chats, { saveMs: 20, showMs: 5, onAsk: () => { begun++; } });
+  answers.retry(thread, how);
+  expect(begun).toBe(0);
+  answers.send(thread, 'Hi', how);
+  expect(begun).toBe(1);
+  answers.retry(thread, how);
+  turns[0].fail();
+  await settle();
+  expect(begun).toBe(1);
+  answers.retry(thread, how);
+  expect(begun).toBe(2);
+});

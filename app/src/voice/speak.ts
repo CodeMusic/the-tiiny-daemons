@@ -1,6 +1,5 @@
 // Speaking an answer aloud: a piece at a time, the next being made while one plays. What the Tiiny spoke is kept, and replayed without
 // asking again. Where it can't, this iPhone's own voice says what is left, and that is said to be so.
-import { sayable } from '../../vendor/companion/src/machine/say';
 import type { Daemon } from '../daemons/catalog';
 import { whatWentWrong } from '../minds/ask';
 import { GatewayError } from '../net/gateway';
@@ -9,7 +8,7 @@ import type { AskVoice } from './ask';
 import type { Clips } from './clips';
 import { PLAIN_VOICE, type Voices } from './recipe';
 import { takeTurn } from './turn';
-import { piecesOf } from './words';
+import { piecesOf, sayable } from './words';
 
 /** The phone's own sound (sound.ts). play and say are over when it has been heard or the signal comes; they fail if none of it was heard. */
 export type Sound = {
@@ -25,8 +24,8 @@ export type How = {
   voice: string;
   /** Whether this iPhone's own voice may be used. */
   phone: boolean;
-  /** Sees that the voice is ready, asking the person if it isn't. The model to ask for it; null: not now. */
-  ready: () => Promise<string | null>;
+  /** Sees that the voice is ready, asking the person if it isn't. The model to ask for it; null: not now. The signal: speaking is no longer wanted. */
+  ready: (signal: AbortSignal) => Promise<string | null>;
 };
 
 export type Doing = 'making' | 'speaking';
@@ -40,6 +39,9 @@ const NOTHING = 'There is nothing here to say aloud.';
 const COULD_NOT = "This couldn't be spoken.";
 
 const FOREVER = 0x7fffffff;
+
+/** The longest that this iPhone's voice could take over it, in ms. Something may silence it and never say so. */
+const longest = (words: string): number => 10_000 + words.length * 400;
 
 /** Whether it was stopped, by the person or by something else taking the sound, and didn't fail. */
 const stopped = (e: unknown, signal: AbortSignal): boolean => signal.aborted || (e instanceof CutOff && e.kind === 'stopped');
@@ -109,7 +111,7 @@ export class Speaker {
 
     let model = '';
     if (pieces.some((_, i) => !this.#clips.find(id, i, keyOf(i)))) {
-      const ready = await within(how.ready, FOREVER, signal);
+      const ready = await within(() => how.ready(signal), FOREVER, signal);
       if (ready === null) return;
       model = ready;
     }
@@ -154,7 +156,10 @@ export class Speaker {
     this.#speaking(going);
     this.#note(going, PHONE);
     for (const piece of pieces) {
-      await this.#sound.say(sayable(piece), signal);
+      const said = sayable(piece);
+      await within(() => this.#sound.say(said, signal), longest(said), signal).catch((e) => {
+        throw e instanceof CutOff ? new CutOff('stopped') : e;
+      });
       unlessStopped(signal);
     }
   }

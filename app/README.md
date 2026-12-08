@@ -53,4 +53,5 @@ xcrun simctl launch SIMULATOR-ID com.codemusic.tiinydaemons
   add a command built into the app.
 - Speaking (`src/voice`): the Tiiny's voice model, a few sentences at a time, what it made being kept to hear again. Every word given to any
   voice has been through the companion's `sayable()`. If the Tiiny can't, another mind that speaks may, then the iPhone's own voice.
+  `modules/sound-cut`, which is native, says when a call, Siri or headphones taken out should end it.
 - `expo-asset` is listed only to keep it at Expo's own version: left to itself, npm fetches a newer one for `expo-audio`, which won't build.

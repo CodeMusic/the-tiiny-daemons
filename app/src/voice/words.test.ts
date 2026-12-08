@@ -7,10 +7,15 @@ describe('what is said aloud of an answer', () => {
   it('has passed sayable, however it was marked', () => {
     expect(said('I am a **DAEMON**. All _daemons_ are; so is [a daemon](https://x.example/daemon).')).toBe('I am a Daymon. All daymons are; so is a daymon.');
   });
+  it('has passed it when joined to something else', () => {
+    expect(said('The `daemon_core`, my_daemons, daemon2, DAEMONS3, daemonCore, dae\u00admon and dae\u200bmon')).toBe('The daymon core, my daymons, daymon 2, Daymons 3, daymon Core, daymon and daymon.');
+    expect(said('DaemicomApp and shewstone_2')).toBe('Daymicom App and showstone 2.');
+    expect(said('DAEMONS and daemonic stay whole, as does an iPhone4.')).toBe('Daymons and daemonic stay whole, as does an iPhone4.');
+  });
   it('has no markdown', () => {
     expect(said('# A plan\n\n- **First**, ~~rest~~ *eat*\n- [x] Then __sleep__\n\n> Well *said **twice** over*\n\n---\n\n2. Last')).toBe('A plan. First, rest eat. Then sleep. Well said twice over. 2, Last.');
     expect(said('| Day | Meal |\n|---|:-:|\n| Monday | Soup |')).toBe('Day, Meal. Monday, Soup.');
-    expect(said('snake_case_name and 2 * 3 stay. Stray ** goes.')).toBe('snake_case_name and 2 * 3 stay. Stray goes.');
+    expect(said('snake_case_name and 2 * 3 stay. Stray ** goes.')).toBe('snake case name and 2 * 3 stay. Stray goes.');
   });
   it('has no code', () => {
     expect(said('Try this:\n\n```js\nlet x = 1;\n```\n\nPress `Enter`, not `x=>{y()}`.')).toBe('Try this: Press Enter, not.');
