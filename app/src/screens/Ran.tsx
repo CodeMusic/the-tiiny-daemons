@@ -11,6 +11,7 @@ import { runs } from '../commands/running';
 import type { Retelling, Run } from '../store/chats';
 import { mediaUri } from '../store/media';
 import { themed } from '../theme/use';
+import { takeTurn } from '../voice/turn';
 import { Action, Answer, Copy } from './Bubble';
 import { Bar } from './parts';
 
@@ -47,7 +48,7 @@ export const Ran = memo(function Ran({ text, run, retold }: { text: string, run:
         {!!why && <Text style={styles.note}>{why}</Text>}
         {!!text && <View style={styles.line}><Copy text={text} /></View>}
       </View>
-      {retold && !(coming && !seen?.unfetched) && <Answer text={retold.text} thinking="" by={retold.by} />}
+      {retold && !(coming && !seen?.unfetched) && <Answer id={run.message} home text={retold.text} thinking="" by={retold.by} />}
     </>
   );
 });
@@ -72,6 +73,7 @@ function Sound({ uri }: { uri: string }) {
   const { playing, currentTime, duration, error } = useAudioPlayerStatus(player);
   const press = async () => {
     if (playing) return player.pause();
+    takeTurn(() => quiet(player));
     await setAudioModeAsync({ playsInSilentMode: true }).catch(() => {}); // it was asked for
     if (duration && currentTime >= duration - 0.1) await player.seekTo(0).catch(() => {});
     player.play();
@@ -86,6 +88,15 @@ function Sound({ uri }: { uri: string }) {
   );
 }
 
+/** Pauses it, unless it has gone already. */
+function quiet(player: { pause(): void }): void {
+  try {
+    player.pause();
+  } catch {
+    // a player ends with its bubble
+  }
+}
+
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 
 function Video({ uri }: { uri: string }) {
@@ -98,7 +109,7 @@ function Video({ uri }: { uri: string }) {
     <View>
       <VideoView player={player} style={styles.video} nativeControls={begun} contentFit="contain" allowsVideoFrameAnalysis={false} />
       {!begun && (
-        <Pressable style={styles.begin} accessibilityRole="button" accessibilityLabel="Play video" onPress={() => { setBegun(true); player.play(); }}>
+        <Pressable style={styles.begin} accessibilityRole="button" accessibilityLabel="Play video" onPress={() => { setBegun(true); takeTurn(() => quiet(player)); player.play(); }}>
           <Text style={styles.mark} allowFontScaling={false}>{'▶︎'}</Text>
         </Pressable>
       )}

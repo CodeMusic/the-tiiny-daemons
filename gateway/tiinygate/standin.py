@@ -1,16 +1,20 @@
 """A pretend Tiiny for the tests: the shapes docs/tiiny-api.md recorded, a key check, and a note of every request it gets."""
 from __future__ import annotations
 
+import io
 import json
+import math
 import select
 import socket
 import threading
 import time
+import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Optional
 from urllib.parse import unquote
 
 KEY = "standin-key-not-real"
+VOICE = "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"  # the one the app looks for
 CONNECTOR_HOST = "connector.api.tiiny"
 
 MODEL = {"id": "Pretend/Model-1", "display_name": "Model-1", "type": "Image-Text-to-Text", "size": 1000,
@@ -34,7 +38,8 @@ class Shelf:
                                              "size": int(gb * 1e9), "npu_usage": share}
 
         add("Model-1", "Image-Text-to-Text", 17.4, 47, "35B")
-        add("Voice-Design", "Text-to-Speech", 3.6, 7, "1.7B")
+        self.known[VOICE] = {"id": VOICE, "display_name": "Voice-Design", "type": "Text-to-Speech", "params": "1.7B",
+                             "size": int(3.6e9), "npu_usage": 7}
         add("Music", "Music Generation", 11.2, 40)
         add("Pictures", "Text-to-Image", 12.9, 23)
         add("Small-Chat", "Text Generation", 2.5, 9, "4B")
@@ -43,8 +48,7 @@ class Shelf:
                  "Text Embedding", "Text Reranking", "Text-to-Video", "Image-to-3D", "Image-to-Text", "Text Classification")
         for i in range(2, 100):
             add("Model-%d" % i, kinds[i % len(kinds)], 0.4 + i % 23, i % 60, "%dB" % (1 + i % 35))
-        self.here = {"Pretend/Model-1": self.now() - load_s, "Pretend/Voice-Design": None, "Pretend/Music": None,
-                     "Pretend/Pictures": None}
+        self.here = {"Pretend/Model-1": self.now() - load_s, "Pretend/Music": None, "Pretend/Pictures": None}
 
     def _settle(self):
         for ident, began in list(self.coming.items()):
@@ -91,6 +95,9 @@ class Shelf:
     def running(self):
         return [ident for ident, since in self.here.items() if since is not None]
 
+    def speaks(self, ident):
+        return any(m["id"] == ident and m["status"] == "running" and m["type"] == "Text-to-Speech" for m in self.models(False))
+
     def npu(self, busy):
         with self.lock:
             share = sum(self.known[i]["npu_usage"] for i in self.running())
@@ -122,6 +129,21 @@ class Shelf:
                     return 503, {"error": {"message": "Not enough NPU memory."}}
                 self.here[ident] = self.now()
             return 200, {"ok": True}
+
+
+def hum(words: str) -> bytes:
+    """A quiet WAV, two notes by turns, about as long as the words take to say."""
+    rate, out = 16000, bytearray()
+    for i in range(int(rate * min(8, .4 + len(words) * .04))):
+        swell = min(1, (i % 4000) / 400, (4000 - i % 4000) / 400)
+        out += int(900 * swell * math.sin(i * 2 * math.pi * (220 if i // 4000 % 2 else 277) / rate)).to_bytes(2, "little", signed=True)
+    with io.BytesIO() as held:
+        with wave.open(held, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(rate)
+            w.writeframes(bytes(out))
+        return held.getvalue()
 
 
 class Standin(ThreadingHTTPServer):
@@ -207,8 +229,16 @@ class _Handler(BaseHTTPRequestHandler):
                 return False
         return True
 
-    def _speech(self):
+    def _speech(self, body: bytes):
         srv = self.server
+        audio = srv.speech
+        if srv.shelf:
+            req = json.loads(body)
+            if not srv.shelf.speaks(req.get("model")):
+                return self._reply(503, {"error": {"message": "No suitable model is currently running."}})
+            if req["model"] == VOICE and not req.get("instructions"):  # as the real one does
+                return self._reply(500, {"error": {"message": "Internal server error"}})
+            audio = hum(req.get("input") or "")
         if srv.speech_refuse:
             return self._reply(srv.speech_refuse[0], srv.speech_refuse[1])
         if not self._hold(srv.speech_quiet_s):
@@ -217,14 +247,14 @@ class _Handler(BaseHTTPRequestHandler):
             if srv.speech_cut:
                 self.send_response(200)
                 self.send_header("Content-Type", "audio/wav")
-                self.send_header("Content-Length", str(len(srv.speech) + 100))
+                self.send_header("Content-Length", str(len(audio) + 100))
                 self.end_headers()
-                self.wfile.write(srv.speech)
+                self.wfile.write(audio)
                 self.wfile.flush()
                 self.connection.shutdown(2)
                 self.close_connection = True
                 return
-            self._reply(200, raw=srv.speech, ctype="audio/wav")
+            self._reply(200, raw=audio, ctype="audio/wav")
         except (BrokenPipeError, ConnectionError):
             srv.closed.set()
 
@@ -289,7 +319,7 @@ class _Handler(BaseHTTPRequestHandler):
                                                        "type": "service_unavailable"}})
                 return self._reply(200, raw=srv.music, ctype="audio/wav")
             if path == "/v1/audio/speech":
-                return self._speech()
+                return self._speech(body)
             if path.startswith("/api/v1/models/"):
                 return self._reply(200, {"ok": True, "did": path})
         if self.command == "DELETE" and path.startswith("/api/v1/models/"):

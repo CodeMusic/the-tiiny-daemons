@@ -34,7 +34,8 @@ export function askMinds(gateway: Gateway, away: Settings['away'], phone: PhoneM
   };
 }
 
-const allowed = ({ home, world }: Settings['away']): Allow => (world ? 'world' : home ? 'home' : 'tiiny');
+/** How far a question may go. */
+export const allowed = ({ home, world }: Settings['away']): Allow => (world ? 'world' : home ? 'home' : 'tiiny');
 
 /** Home couldn't be reached, or nobody there could answer: not that the question was at fault, or stopped. */
 function nobodyHome(e: unknown): boolean {

@@ -1,0 +1,62 @@
+// What is heard: a file, or words in this iPhone's own voice. A person pressed for it, so it is heard with the ring switch on silent too,
+// and whatever else is playing waits. One thing that pauses it (a call, headphones taken out) ends it.
+import { createAudioPlayer, setAudioModeAsync, setIsAudioActiveAsync, type AudioStatus } from 'expo-audio';
+import * as Speech from 'expo-speech';
+
+import { sayable } from '../../vendor/companion/src/machine/say';
+import { CutOff } from '../net/sse';
+import { clipUri } from '../store/media';
+import type { Sound } from './speak';
+
+const LOAD_MS = 8_000; // it is on this phone: longer, and it can't be played
+const NEAR_S = 0.4; // this close to its end, paused is ended
+
+export const sound: Sound = {
+  begin: () => setAudioModeAsync({ playsInSilentMode: true, interruptionMode: 'doNotMix' }),
+  end: () => { setIsAudioActiveAsync(false).catch(() => {}); }, // what was playing before may go on
+
+  play: (file, signal) => new Promise((ok, fail) => {
+    if (signal.aborted) return fail(new CutOff('stopped'));
+    const player = createAudioPlayer(clipUri(file), { updateInterval: 100, keepAudioSessionActive: true });
+    let heard = false;
+    const over = (wrong?: Error) => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', stop);
+      listening.remove();
+      player.remove();
+      if (wrong) fail(wrong);
+      else ok();
+    };
+    const stop = () => {
+      player.pause();
+      over(new CutOff('stopped'));
+    };
+    const timer = setTimeout(() => over(new Error('it would not begin')), LOAD_MS);
+    const listening = player.addListener('playbackStatusUpdate', (s: AudioStatus) => {
+      if (s.didJustFinish) return over();
+      if (s.error || s.playbackState === 'failed') return over(heard ? undefined : new Error('it could not be played'));
+      if (s.playing && s.currentTime > 0) {
+        heard = true;
+        clearTimeout(timer);
+      } else if (heard && s.timeControlStatus === 'paused') over(s.currentTime >= s.duration - NEAR_S ? undefined : new CutOff('stopped'));
+    });
+    signal.addEventListener('abort', stop);
+    player.play();
+  }),
+
+  say: (text, signal) => new Promise((ok, fail) => {
+    if (signal.aborted) return fail(new CutOff('stopped'));
+    const over = () => signal.removeEventListener('abort', stop);
+    const stop = () => {
+      over();
+      Speech.stop().catch(() => {});
+      fail(new CutOff('stopped'));
+    };
+    signal.addEventListener('abort', stop);
+    Speech.speak(sayable(text), {
+      onDone: () => { over(); ok(); },
+      onStopped: () => { over(); fail(new CutOff('stopped')); },
+      onError: () => { over(); fail(new Error('it could not be said')); },
+    });
+  }),
+};

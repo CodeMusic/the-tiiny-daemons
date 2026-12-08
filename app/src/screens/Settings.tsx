@@ -17,6 +17,7 @@ import { confirm, Line, Page, Section, Small, SwitchLine, Title } from './parts'
 import { Picture, ProfileSheet } from './Profile';
 import { Sheet } from './Sheet';
 import type { Home, Reach } from './useHome';
+import { VoiceSettings } from './VoiceSettings';
 
 const CODE = 'https://github.com/CodeMusic/the-tiiny-daemons';
 const SAYS: Record<Reach, string> = { looking: 'Looking', here: 'Connected', 'tiiny-away': 'Tiiny not reached', away: 'Home computer not reached' };
@@ -38,7 +39,7 @@ type Props = { gateway: Gateway, settings: Settings, home: Home, commands: HomeC
 export function SettingsTab({ gateway, settings, home, commands, up, onChange, onPairAgain }: Props) {
   const styles = useStyles();
   const colour = useColour();
-  const [sheet, setSheet] = useState<'profile' | 'mind' | Job | null>(null);
+  const [sheet, setSheet] = useState<'profile' | 'mind' | 'sound' | Job | null>(null);
   const models = useModelsOnce(gateway, up);
   const { away, profile } = settings;
   const daemon = daemonOf(settings.daemon);
@@ -87,6 +88,12 @@ export function SettingsTab({ gateway, settings, home, commands, up, onChange, o
         </Section>
       )}
 
+      {settings.daemons && daemon && (
+        <Section title="Voice" note="How it sounds when it speaks.">
+          <Line first name={`${daemon.name}'s voice`} onPress={() => setSheet('sound')} />
+        </Section>
+      )}
+
       <Away away={away} home={home} onChange={onChange} />
 
       <Commands home={commands} off={settings.commandsOff} onChange={onChange} />
@@ -104,6 +111,7 @@ export function SettingsTab({ gateway, settings, home, commands, up, onChange, o
       <Small>Unofficial: not made by, or connected with, Tiiny AI.</Small>
 
       <ProfileSheet up={sheet === 'profile'} profile={profile} onChange={onChange} onClose={() => setSheet(null)} />
+      <VoiceSettings up={sheet === 'sound'} gateway={gateway} settings={settings} daemon={daemon} onClose={() => setSheet(null)} />
       <MindSettings up={sheet === 'mind'} daemon={daemon} cfg={settings.mind} onChange={onChange} onClose={() => setSheet(null)} />
       <Sheet title={job?.[1] ?? ''} up={!!job} onClose={() => setSheet(null)}>
         {job && (
@@ -132,7 +140,7 @@ function Away({ away, home, onChange }: { away: Settings['away'], home: Home, on
   const [able, setAble] = useState(true);
   useEffect(() => { (phoneMind?.available() ?? Promise.resolve(false)).then(setAble, () => setAble(false)); }, []);
 
-  const minds = (leavesHome: boolean) => home.status?.minds.filter((m) => m.leavesHome === leavesHome && m.think).map((m) => m.name) ?? [];
+  const minds = (leavesHome: boolean) => home.status?.minds.filter((m) => m.leavesHome === leavesHome && (m.think || m.speak)).map((m) => m.name) ?? [];
   const who = (leavesHome: boolean) => (home.status ? `On your gateway: ${minds(leavesHome).join(', ') || 'none'}.` : '');
   const set = (part: Partial<Settings['away']>) => onChange((now) => ({ away: { ...now.away, ...part } }));
 
@@ -140,15 +148,15 @@ function Away({ away, home, onChange }: { away: Settings['away'], home: Home, on
   const setWorld = async (on: boolean) => {
     if (!on) return set({ world: false });
     const names = minds(true).join(', ');
-    const what = `When nothing at home can answer, what you say, your name and what you wrote about yourself will be sent over the internet to ${names || 'an AI outside your home'}.`;
+    const what = `When nothing at home can answer or speak, what you say, what is read aloud, your name and what you wrote about yourself will be sent over the internet to ${names || 'an AI outside your home'}.`;
     if (await confirm('Let your words leave home?', what, 'Turn on')) set({ world: true, home: true });
   };
 
   return (
-    <Section title="If the Tiiny is away" note="Who may answer instead. An answer that isn't your Tiiny's says whose it is.">
+    <Section title="If the Tiiny is away" note="Who may answer or speak instead. An answer that isn't your Tiiny's says whose it is.">
       <SwitchLine first name="Other minds at home" note={who(false)} on={away.home} onChange={(on) => set(on ? { home: true } : { home: false, world: false })} />
       <SwitchLine name="Minds that leave home" note={`Your words go out over the internet, to somebody else's computers. ${who(true)}`.trim()} on={away.world} onChange={setWorld} />
-      <SwitchLine name="This iPhone" note={able ? "Apple's AI, on the phone itself. Nothing is sent." : "This iPhone's own AI can't be used now."} on={away.phone} onChange={(phone) => set({ phone })} />
+      <SwitchLine name="This iPhone" note={able ? "Apple's AI and the iPhone's own voice, on the phone itself. Nothing is sent." : "The iPhone's own voice. Its own AI can't be used now."} on={away.phone} onChange={(phone) => set({ phone })} />
     </Section>
   );
 }

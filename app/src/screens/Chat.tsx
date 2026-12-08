@@ -6,13 +6,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { answers, regular } from '../chat/running';
 import { systemMessage, titleOf } from '../chat/turns';
 import { runs } from '../commands/running';
-import { chats } from '../store/db';
+import { chats, clips } from '../store/db';
 import { themed } from '../theme/use';
 import { Action } from './Bubble';
 import { ModelButton, ModelMissing, ModelSheet, ThreadsSheet } from './ChatSheets';
 import { Composer } from './Composer';
 import { Messages } from './Messages';
+import { speaker } from '../voice/running';
+import { SpeaksHere } from './speaks';
 import { useRounds, useTalk, type ChatProps } from './useTalk';
+import { useVoice, VoiceNotice } from './Voice';
 
 const MODE = 'regular';
 
@@ -33,6 +36,7 @@ export function Chat(props: ChatProps) {
     },
     onSaid: regular.set,
   });
+  const speak = useVoice(props.gateway, props.settings, model.models, null);
   const threads = useMemo(() => (sheet === 'threads' ? chats.threads(MODE) : []), [sheet, rounds, deletes]);
 
   const open = (id: number | null) => {
@@ -43,7 +47,9 @@ export function Chat(props: ChatProps) {
 
   const remove = (id: number) => {
     answers.stop(id);
+    if (id === thread) speaker.stop();
     runs.forget(id);
+    clips.tidy();
     if (id === thread) regular.set(null);
     setDeletes((n) => n + 1);
   };
@@ -62,7 +68,8 @@ export function Chat(props: ChatProps) {
       </View>
       <ModelMissing chosen={model.chosen} onPress={pickModel} />
 
-      <Messages key={thread ?? 'new'} thread={thread} rounds={rounds} onRetry={retry} />
+      <SpeaksHere value={speak}><Messages key={thread ?? 'new'} thread={thread} rounds={rounds} onRetry={retry} /></SpeaksHere>
+      {thread !== null && <VoiceNotice gateway={props.gateway} settings={props.settings} daemon={null} up={props.up} />}
 
       <Composer answering={answering} onSend={send} onStop={stop} />
 

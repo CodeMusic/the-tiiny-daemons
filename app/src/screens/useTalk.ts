@@ -14,6 +14,7 @@ import { askMinds } from '../minds/chain';
 import type { Gateway, HomeCommand, Model } from '../net/gateway';
 import { chats, keep } from '../store/db';
 import type { Settings } from '../store/settings';
+import { speaker } from '../voice/running';
 
 export type ChatProps = { gateway: Gateway, settings: Settings, commands: HomeCommand[] | null, up: boolean };
 type Options = ChatProps & {
@@ -61,6 +62,7 @@ export function useTalk({ gateway, settings, commands, up, thread, daemon, gate,
 
   const say = (words: Typed, into: (to: number) => void) => {
     const to = begin(words, newModel);
+    speaker.stop(); // it is the person's turn to speak
     into(to);
     onSaid(to);
   };

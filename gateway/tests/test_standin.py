@@ -1,12 +1,14 @@
 """The pretend Tiiny's shelf of models: what `demo` downloads, loads, unloads and deletes."""
 import unittest
 
+import io
 import json
 import urllib.error
 import urllib.request
+import wave
 
 from tiinygate import standin
-from tiinygate.standin import Shelf
+from tiinygate.standin import VOICE, Shelf
 
 
 class AsTheRealOneDoes(unittest.TestCase):
@@ -35,10 +37,31 @@ class AsTheRealOneDoes(unittest.TestCase):
         shelf = Shelf()
         srv = self.start(shelf=shelf)
         ids = lambda: [m["id"] for m in json.loads(self.ask(srv, "/v1/models")[1])["data"]]
-        shelf.here["Pretend/Voice-Design"] = shelf.now() - 60
+        shelf.here[VOICE] = shelf.now() - 60
         self.assertEqual(ids(), ["Pretend/Model-1"])
         shelf.do("stop", "Pretend/Model-1")
         self.assertEqual(ids(), [])
+
+    def test_speaking_needs_its_model_loaded_and_told_how_to_sound(self):
+        shelf = Shelf()
+        srv = self.start(shelf=shelf)
+        say = lambda **more: self.ask(srv, "/v1/audio/speech", {"model": VOICE, "input": "Hello.", "voice": "default", **more})
+        self.assertEqual(VOICE, "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign")
+        self.assertNotIn(VOICE, [m["id"] for m in shelf.models(False)])  # to be downloaded first
+        self.assertEqual(say(instructions="low")[0], 503)
+        shelf.here[VOICE] = None
+        self.assertEqual(say(instructions="low")[0], 503)
+        shelf.here[VOICE] = shelf.now() - 60
+        self.assertEqual(say()[0], 500)
+        lasts = []
+        for words in ("Hello.", "Hello. " * 8):
+            status, body = say(instructions="low", input=words)
+            self.assertEqual(status, 200)
+            with wave.open(io.BytesIO(body)) as w:
+                lasts.append(w.getnframes() / w.getframerate())
+                loudest = max(memoryview(w.readframes(w.getnframes())).cast("h"))
+            self.assertTrue(0 < loudest < 2000, loudest)  # it can be heard, and nobody is startled
+        self.assertTrue(.3 < lasts[0] < lasts[1] < 10, lasts)
 
 
 class ShelfTests(unittest.TestCase):
@@ -69,10 +92,11 @@ class ShelfTests(unittest.TestCase):
         self.assertIsNone(self.row("Pretend/Bad-Luck"))
 
     def test_loading_takes_a_while_and_needs_room(self):
-        self.assertEqual(self.shelf.do("start", "Pretend/Voice-Design")[0], 200)
-        self.assertEqual(self.row("Pretend/Voice-Design")["status"], "loading")
+        self.shelf.here[VOICE] = None
+        self.assertEqual(self.shelf.do("start", VOICE)[0], 200)
+        self.assertEqual(self.row(VOICE)["status"], "loading")
         self.t = 4
-        self.assertEqual(self.row("Pretend/Voice-Design")["status"], "running")
+        self.assertEqual(self.row(VOICE)["status"], "running")
         self.assertEqual(self.shelf.do("start", "Pretend/Music")[0], 200)
         self.assertEqual(self.shelf.do("start", "Pretend/Pictures")[0], 503)  # 47 + 7 + 40 + 23
         self.assertEqual(self.shelf.do("stop", "Pretend/Model-1")[0], 200)

@@ -4,7 +4,7 @@ import { Alert, StyleSheet, Text, View } from 'react-native';
 
 import { nameOf } from '../chat/turns';
 import type { Agent, Connector, Gateway, Model, Npu } from '../net/gateway';
-import { answering, loadModel, removeModel, unloadModel, whyNot } from '../tiiny/actions';
+import { loadModel, removeModel, whyNot } from '../tiiny/actions';
 import { listOf } from '../tiiny/list';
 import { aboutModel, comingWords, kindOf, sizeOf, sizeWords, stateOf, type Offer, type State } from '../tiiny/models';
 import { themed } from '../theme/use';
@@ -13,6 +13,7 @@ import { Action } from './Bubble';
 import { Bar, Button, confirm, Line, Notice, Page, Section, Small, Title } from './parts';
 import { RoomSheet } from './RoomSheet';
 import { StoreSheet } from './StoreSheet';
+import { unloadAsking } from './unload';
 import { useDownloads } from './useDownloads';
 
 const ORDER: State[] = ['loaded', 'loading', 'leaving', 'coming', 'failed', 'here'];
@@ -60,14 +61,7 @@ export function Tiiny({ gateway, owner, up }: { gateway: Gateway, owner: boolean
     run(id, 'Loading', () => loadModel(gateway, id));
   };
 
-  const unload = (id: string) => run(id, 'Unloading', async () => {
-    const full = await gateway.npu().catch(() => null);
-    if (!full || answering(full, id)) {
-      const what = full ? 'It is in the middle of answering. Unloading it will cut that answer off.' : "Your Tiiny couldn't say whether it is answering now. Unloading it would cut an answer off.";
-      if (!await confirm(`Unload ${name(id)}?`, what, 'Unload', true)) return;
-    }
-    await unloadModel(gateway, id);
-  });
+  const unload = (id: string) => run(id, 'Unloading', () => unloadAsking(gateway, id, name(id)));
 
   const remove = async (m: Model) => {
     const what = `It takes up ${sizeWords(sizeOf(m))} on your Tiiny. You can download it again later.`;

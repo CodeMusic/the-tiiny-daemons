@@ -18,7 +18,9 @@ import { Messages } from './Messages';
 import { Picture } from './Profile';
 import { useShrink } from './Shrink';
 import { crisp, Sprite } from './Sprite';
+import { SpeaksHere } from './speaks';
 import { useRounds, useTalk, type ChatProps } from './useTalk';
+import { useVoice, VoiceNotice } from './Voice';
 
 const FACE = crisp(44);
 
@@ -51,6 +53,8 @@ export function DaemonChat({ daemon, onLeave, ...props }: ChatProps & { daemon: 
     onAnswered: (ask, said, answered) => { void scoring.add(() => talkMoves(ask, { minds, daemon, said, answered, cfg: mindConfig })); },
   });
 
+  const speak = useVoice(props.gateway, props.settings, model.models, daemon);
+
   const { place } = shrink;
   const faces = useMemo((): Faces => ({
     mine: <Picture name={profile.picture} person={profile.name} size={FACE} />,
@@ -77,8 +81,9 @@ export function DaemonChat({ daemon, onLeave, ...props }: ChatProps & { daemon: 
 
         {thread === null
           ? <Meet daemon={daemon} picture={big} />
-          : <FacesHere value={faces}><Messages thread={thread} rounds={rounds} onRetry={retry} /></FacesHere>}
+          : <FacesHere value={faces}><SpeaksHere value={speak}><Messages thread={thread} rounds={rounds} onRetry={retry} /></SpeaksHere></FacesHere>}
 
+        {thread !== null && <VoiceNotice gateway={props.gateway} settings={props.settings} daemon={daemon} up={props.up} />}
         <Composer answering={answering} hint={thread === null ? `Say hello to ${daemon.name}` : 'Message'} onSend={send} onStop={stop} />
         <ModelSheet up={choosing} {...model} onClose={() => setChoosing(false)} />
       </KeyboardAvoidingView>

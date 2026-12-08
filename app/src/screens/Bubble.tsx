@@ -8,6 +8,8 @@ import { answers } from '../chat/running';
 import { byline } from '../minds/chain';
 import { themed, useColour } from '../theme/use';
 import { FacesHere } from './faces';
+import { SPEAK, SpeakButton, STOP, useSpeaking, useSpokenNote } from './SpeakButton';
+import { SpeaksHere } from './speaks';
 
 const GAP = 8; // between somebody and what they say
 
@@ -19,6 +21,10 @@ export const Said = memo(function Said({ text }: { text: string }) {
 });
 
 type AnswerProps = {
+  /** The message it is. */
+  id?: number;
+  /** It must not leave home, even to be spoken. */
+  home?: boolean;
   text: string;
   thinking: string;
   by: string;
@@ -28,13 +34,16 @@ type AnswerProps = {
   onRetry?: (() => void) | null;
 };
 
-export const Answer = memo(function Answer({ text, thinking, by, arriving, why, onRetry }: AnswerProps) {
+export const Answer = memo(function Answer({ id, home = false, text, thinking, by, arriving, why, onRetry }: AnswerProps) {
   const styles = useStyles();
   const pieces = blocks(text);
   const who = byline(by);
   // A piece is made anew once it is done with: iOS now and then leaves one that grew drawn at an earlier size.
   const key = (i: number) => (arriving && i === pieces.length - 1 ? 'growing' : i);
   const faces = use(FacesHere);
+  const speaks = use(SpeaksHere);
+  const speak = speaks && id !== undefined && !arriving && text.trim() ? () => speaks({ id, text, home }) : null;
+  const spoken = useSpokenNote(id);
   const beside = faces && { marginLeft: faces.size + GAP };
   const said = (
     <>
@@ -45,14 +54,16 @@ export const Answer = memo(function Answer({ text, thinking, by, arriving, why, 
   return (
     <View style={styles.answer}>
       {!!thinking && <View style={beside}><Thinking text={thinking} going={!!arriving && !text} /></View>}
-      {faces ? <View style={styles.line}>{faces.theirs}{(arriving || !!text.trim()) && <View style={styles.theirs}>{said}</View>}</View> : said}
+      {faces ? <View style={styles.line}>{faces.theirs}{(arriving || !!text.trim()) && <View style={styles.theirs}>{said}</View>}{speak && <SpeakButton id={id!} onPress={speak} />}</View> : said}
       {(!arriving || who) && (
         <View style={[styles.after, beside]}>
           {!arriving && why && <Text style={styles.why}>{why}</Text>}
           {who && <Text style={styles.by}>{who}</Text>}
+          {spoken && <Text style={styles.by}>{spoken}</Text>}
           {!arriving && (
             <View style={styles.actions}>
               {!!text && <Copy text={text} />}
+              {speak && !faces && <Speak id={id!} onPress={speak} />}
               {onRetry && <Action label="Try again" onPress={onRetry} />}
             </View>
           )}
@@ -86,6 +97,17 @@ function Thinking({ text, going }: { text: string, going: boolean }) {
       <Action label={`${going ? 'Thinking…' : 'Thinking'} ${open ? '▾' : '▸'}`} name="Thinking" open={open} onPress={() => setOpen(!open)} />
       {open && <Text style={styles.thought} selectable>{text.trim()}</Text>}
     </View>
+  );
+}
+
+function Speak({ id, onPress }: { id: number, onPress: () => void }) {
+  const colour = useColour();
+  const doing = useSpeaking(id);
+  return (
+    <>
+      <Action label={doing ? STOP : SPEAK} onPress={onPress} />
+      {doing === 'making' && <ActivityIndicator color={colour.tint} />}
+    </>
   );
 }
 

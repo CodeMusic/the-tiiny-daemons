@@ -157,9 +157,9 @@ export function Bar({ label, fraction }: { label: string, fraction: number }) {
 }
 
 /** Asks, and waits to be told. */
-export const confirm = (title: string, what: string, yes: string, bad = false): Promise<boolean> => new Promise((tell) => {
+export const confirm = (title: string, what: string, yes: string, bad = false, no = 'Cancel'): Promise<boolean> => new Promise((tell) => {
   Alert.alert(title, what, [
-    { text: 'Cancel', style: 'cancel', onPress: () => tell(false) },
+    { text: no, style: 'cancel', onPress: () => tell(false) },
     { text: yes, style: bad ? 'destructive' : 'default', onPress: () => tell(true) },
   ]);
 });

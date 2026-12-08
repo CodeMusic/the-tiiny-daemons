@@ -1,0 +1,210 @@
+// Getting the Tiiny ready to speak: its voice downloaded, then loaded, each only once a person on an owner's phone has said so. Nothing is
+// ever unloaded here.
+import type { Gateway, Model, Npu } from '../net/gateway';
+import type { Keep, Settings } from '../store/settings';
+import { loadModel, unsure, whyNot } from '../tiiny/actions';
+import { listOf } from '../tiiny/list';
+import { sizeOf, stateIn } from '../tiiny/models';
+import { roomFor, startDownload, watchDownload, type Progress } from './download';
+import { voiceIn } from './state';
+
+/** What there is to show of it. here: downloaded, and not loaded. room: it may not fit. try: it can speak, and never has. */
+export type Notice =
+  | { is: 'coming', progress: Progress | null }
+  | { is: 'here' | 'loading' | 'try' }
+  | { is: 'room', id: string }
+  | { is: 'wrong', why: string };
+
+/** How a person is asked. */
+export type Asker = { download(size: number | null): Promise<boolean>, load(): Promise<boolean>, owner(): void };
+
+type Home = Pick<Gateway, 'models' | 'store' | 'download' | 'load' | 'npu'>;
+type Using = Pick<Settings, 'models' | 'kind'>;
+
+const TRIED = 'voice-tried';
+const LOAD_MS = 180_000;
+
+// DRAFT, both.
+const STOPPED = 'The voice stopped downloading before it had finished.';
+const SLOW = "Your Tiiny hasn't said that the voice is loaded yet. Try again in a while.";
+
+export class Steps {
+  readonly #home: Home;
+  readonly #keep: Keep;
+  readonly #told = new Set<() => void>();
+  #now: Notice | null = null;
+  #asking = false;
+  #working = false; // downloading, loading, or watching either
+
+  constructor(home: Home, keep: Keep) {
+    this.#home = home;
+    this.#keep = keep;
+  }
+
+  now = (): Notice | null => this.#now;
+
+  subscribe = (tell: () => void): (() => void) => {
+    this.#told.add(tell);
+    return () => { this.#told.delete(tell); };
+  };
+
+  /** Speaking is wanted: the model to ask for it, or null, the next step having been offered. One that can't be told of is tried. */
+  async press(using: Using, ask: Asker): Promise<string | null> {
+    if (this.#asking) return null;
+    this.#asking = true;
+    try {
+      const models = await listOf(this.#home).fresh().catch(() => null);
+      const { id, state } = voiceIn(models ?? [], using);
+      if (!models) return using.models.voice || id;
+      if (state === 'loaded') {
+        this.#tried();
+        if (!this.#working) this.#show(null);
+        return id;
+      }
+      if (state === 'coming') void this.#watch(id);
+      else if (state === 'loading') void this.#load(id, false);
+      else if (using.kind !== 'owner') ask.owner();
+      else if (state === 'absent' || state === 'failed') {
+        if (await ask.download(await this.#size(id))) void this.#download(id);
+      } else if (!await this.#fits(id, models)) this.#show({ is: 'room', id });
+      else if (await ask.load()) void this.#load(id);
+      return null;
+    } finally {
+      this.#asking = false;
+    }
+  }
+
+  /** The person has said to load it, if it fits. */
+  async load(using: Using): Promise<void> {
+    if (this.#working || using.kind !== 'owner') return;
+    try {
+      const models = await listOf(this.#home).fresh();
+      const { id } = voiceIn(models, using);
+      if (await this.#fits(id, models)) await this.#load(id);
+      else this.#show({ is: 'room', id });
+    } catch (e) {
+      this.#show({ is: 'wrong', why: whyNot(e) });
+    }
+  }
+
+  /** The person has said to load it, whether or not it fits. */
+  loadAnyway(id: string): void {
+    void this.#load(id);
+  }
+
+  /** The Tiiny's models have been seen. */
+  look(models: Model[], using: Using): void {
+    if (this.#working) return;
+    const { id, state } = voiceIn(models, using);
+    if (state === 'coming' && using.kind === 'owner') void this.#watch(id);
+    else if (state === 'loaded') {
+      if (this.#now?.is !== 'try') this.#ready();
+    } else if (this.#now?.is === 'try' || (this.#now?.is === 'here' && state !== 'here')) this.#show(null);
+  }
+
+  /** "Try it" has been seen. It never will be again. */
+  shown(): void {
+    this.#tried();
+  }
+
+  dismiss(): void {
+    if (!this.#working) this.#show(null);
+  }
+
+  #tried(): void {
+    try {
+      if (!this.#keep.get(TRIED)) this.#keep.set(TRIED, 'yes');
+    } catch {
+      // then it is said again another time
+    }
+  }
+
+  #ready(): void {
+    this.#show(this.#keep.get(TRIED) ? null : { is: 'try' });
+  }
+
+  async #size(id: string): Promise<number | null> {
+    const row = (await this.#home.store().catch(() => [])).find((m) => m.model_id === id);
+    return row ? sizeOf(row) : null;
+  }
+
+  async #fits(id: string, models: Model[]): Promise<boolean> {
+    const full = await this.#home.npu().catch((): Npu => ({}));
+    return roomFor(full, models.find((m) => m.id === id) ?? { id }, models).fits;
+  }
+
+  #download(id: string): Promise<void> {
+    return this.#work({ is: 'coming', progress: null }, async () => {
+      await startDownload(this.#home, id);
+      return this.#come(id);
+    });
+  }
+
+  #watch(id: string): Promise<void> {
+    return this.#work({ is: 'coming', progress: null }, () => this.#come(id));
+  }
+
+  async #come(id: string): Promise<Notice | null> {
+    const how = await watchDownload(this.#home, id, (progress) => this.#show({ is: 'coming', progress }));
+    if (how === 'done') return { is: 'here' };
+    return how === 'failed' ? { is: 'wrong', why: STOPPED } : null;
+  }
+
+  #load(id: string, start = true): Promise<void> {
+    return this.#work({ is: 'loading' }, async () => {
+      try {
+        if (start) await loadModel(this.#home, id);
+        else if (!await this.#appears(id)) return { is: 'wrong', why: SLOW };
+      } catch (e) {
+        if (!unsure(e)) throw e;
+        if (!await this.#appears(id)) return { is: 'wrong', why: SLOW }; // it may be starting all the same
+      }
+      return 'ready';
+    });
+  }
+
+  /** Whether it is loaded, before too long. */
+  #appears(id: string): Promise<boolean> {
+    const list = listOf(this.#home);
+    return new Promise((tell) => {
+      const over = (is: boolean) => {
+        clearTimeout(timer);
+        off();
+        tell(is);
+      };
+      const timer = setTimeout(() => over(false), LOAD_MS);
+      const off = list.look(() => {
+        const { models, wrong } = list.now();
+        const state = wrong || !models ? null : stateIn(models, id);
+        if (state === 'loaded') over(true);
+        else if (state === 'failed' || state === 'absent') over(false);
+      }, true);
+    });
+  }
+
+  /** One thing at a time, shown as it goes; then what came of it. */
+  async #work(first: Notice, work: () => Promise<Notice | 'ready' | null>): Promise<void> {
+    if (this.#working) return;
+    this.#working = true;
+    this.#show(first);
+    const last = await work().catch((e): Notice => ({ is: 'wrong', why: whyNot(e) }));
+    this.#working = false;
+    if (last === 'ready') this.#ready();
+    else this.#show(last);
+  }
+
+  #show(notice: Notice | null): void {
+    if (notice === this.#now) return;
+    this.#now = notice;
+    for (const tell of [...this.#told]) tell();
+  }
+}
+
+const all = new WeakMap<Home, Steps>();
+
+/** A gateway's one lot. */
+export function stepsOf(home: Home, keep: Keep): Steps {
+  let steps = all.get(home);
+  if (!steps) all.set(home, steps = new Steps(home, keep));
+  return steps;
+}
