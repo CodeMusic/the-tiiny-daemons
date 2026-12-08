@@ -21,7 +21,7 @@ describe('who a daemon is', () => {
     const { mind: cfg } = settings();
     const sad = setValues(newMind(frost.base, now), { m: { sad: 6 } }, now, cfg);
     inOrder(full(frost, settings(), sad), [
-      'You are PERMAFROST', frost.entry, frost.said, personalityWords(frost.base.p), moodWords(sad, now, cfg), 'Talk with the person as PERMAFROST', 'is called Sam.', 'I keep bees.', 'Answer in Welsh.',
+      'You are PERMAFROST', frost.said, frost.entry, personalityWords(frost.base.p), moodWords(sad, now, cfg), 'Talk with the person as PERMAFROST', 'is called Sam.', 'I keep bees.', 'Answer in Welsh.',
     ]);
   });
 
@@ -75,7 +75,6 @@ describe('who a daemon is', () => {
     const { mind: cfg } = settings();
     const at = (m: object) => full(frost, settings(), setValues(newMind(frost.base, now), { m }, now, cfg));
     const b = frost.base.m;
-    expect(full()).toMatch(/Asked who you are/);
     const asked = (text: string) => text.split('Asked how you feel')[1];
     expect(asked(at({ sad: b.sad + 6 }))).toContain('quite sad');
     expect(asked(at({ sad: b.sad + 6, companionship: b.companionship - 5 }))).toContain('quite homesick');
@@ -89,7 +88,6 @@ describe('who a daemon is', () => {
     const mind = setValues(newMind(frost.base, now), { m: { sad: frost.base.m.sad + 6, companionship: frost.base.m.companionship - 5 } }, now, settings().mind);
     expect(short(frost, settings(), mind)).toContain('quite homesick');
     expect(short()).toMatch(/at ease.*Asked how you feel/s);
-    expect(short()).toMatch(/Asked who you are/);
   });
 
   it('short, "you" is always the daemon, and never the person', () => {
@@ -101,13 +99,22 @@ describe('who a daemon is', () => {
     }
   });
 
+  it('asked about itself, it tells what matters to it: from what it says of itself, its personality and its mood', () => {
+    for (const text of [full(), short()]) {
+      const [before, after] = text.split(/Asked [^.]*about yourself/);
+      const told = after.split('Asked')[0];
+      for (const named of [/matters/, /(say|said) of yourself/, /personality/, /mood/, /new words/]) expect(told).toMatch(named);
+      expect(before).toMatch(/(say|said) of yourself: The ground under me/); // which is named where it is given
+    }
+  });
+
   // A real model said whatever was put in quotation marks as its own, word for word, to almost everything.
   it('gives it no lines to recite: each of its words once, as what the person has read, and nothing in quotation marks', () => {
     for (const d of DAEMONS) {
       for (const text of [full(d), short(d)]) {
         expect(text.split(d.said)).toHaveLength(2);
         expect(text).not.toContain(`"${d.said}`);
-        expect(text).not.toMatch(/You say of yourself|Your INDEX entry says/);
+        expect(text).not.toMatch(/in your own words: "|Your INDEX entry says/);
         expect(text).toMatch(/person has (already )?read/);
         expect(text).toMatch(/don't say it back/);
         expect(text).toMatch(/last thing (they|the person) said/);

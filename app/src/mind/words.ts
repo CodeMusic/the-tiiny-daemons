@@ -29,7 +29,7 @@ const MANNER: Record<Axis, [string, string]> = {
   glad: ['flatly, finding little to like', 'warmly, ready to laugh'],
   mad: ['gently, with nothing held against anyone', 'shortly and sharply'],
   sad: ['lightly and playfully', 'slowly and low, in few words'],
-  afraid: ['evenly, in no hurry', 'in quick, broken-off bits, listening for things'],
+  afraid: ['evenly, in no hurry', 'quickly and unsteadily, with an ear out for noises'],
   companionship: ['wistfully, wanting company', 'as with an old friend'],
   belonging: ['guardedly, unsure that you matter', 'openly, as if at home'],
   engagement: ['with half your attention', 'eagerly, asking things back'],
