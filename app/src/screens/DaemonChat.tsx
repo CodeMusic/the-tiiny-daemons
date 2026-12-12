@@ -15,6 +15,7 @@ import type { Desk } from '../song/desk';
 import { hush } from '../voice/running';
 import { ModelButton, ModelMissing, ModelSheet } from './ChatSheets';
 import { Composer } from './Composer';
+import { BubblesSheet, Said, useBubble } from './DaemonBubble';
 import { FacesHere, type Faces } from './faces';
 import { SongReadying, SongSheet, useSongs } from './FullSong';
 import { Meet } from './Meet';
@@ -35,6 +36,8 @@ export function DaemonChat({ daemon, onLeave, ...props }: ChatProps & { daemon: 
   const styles = useStyles();
   const { settings: { profile } } = props;
   const [choosing, setChoosing] = useState(false); // a model
+  const [looking, setLooking] = useState(false); // at what it said in bubbles
+  const [headed, setHeaded] = useState(0); // how tall the head is
   const [said, setSaid] = useState(0);
   const rounds = useRounds();
   const thread = useMemo(() => talkWith(chats, daemon)?.id ?? null, [daemon, rounds, said]);
@@ -81,6 +84,7 @@ export function DaemonChat({ daemon, onLeave, ...props }: ChatProps & { daemon: 
   const again = useCallback(({ title, style, lyrics }: Song) => { void latest.current({ plan: { title, style, lyrics } }); }, []);
 
   const speak = useVoice(props.gateway, props.settings, model.models, daemon);
+  const bubble = useBubble(daemon, props.gateway, props.settings, props.up && !answering);
 
   useEffect(() => hush, []); // another daemon, or none, and this one is left
 
@@ -101,13 +105,16 @@ export function DaemonChat({ daemon, onLeave, ...props }: ChatProps & { daemon: 
     <View ref={all} collapsable={false} style={styles.all}>
       {shrink.going /* under what is said, so that none of it is hidden */}
       <KeyboardAvoidingView behavior="padding" style={styles.all}>
-        <View style={[styles.head, { paddingTop: top + 4 }]}>
+        <View style={[styles.head, { paddingTop: top + 4 }]} onLayout={({ nativeEvent: { layout } }) => setHeaded(layout.height)}>
           <Pressable style={({ pressed }) => [styles.back, pressed && styles.pressed]} accessibilityRole="button" accessibilityLabel={`${daemon.name}. Choose another daemon`} hitSlop={6} onPress={onLeave}>
             <Text style={styles.arrow} maxFontSizeMultiplier={1.15}>{'‹'}</Text>
             <Text style={styles.name} maxFontSizeMultiplier={1.15}>{daemon.name}</Text>
           </Pressable>
           {thread !== null && <SingButton daemon={daemon} onAsk={() => { void sing(null); }} />}
           <ModelButton end {...model} onPress={pickModel} />
+          <Pressable style={({ pressed }) => [styles.said, pressed && styles.pressed]} accessibilityRole="button" accessibilityLabel={`What ${daemon.name} said in bubbles`} hitSlop={6} onPress={() => setLooking(true)}>
+            <Text style={styles.saidIcon} maxFontSizeMultiplier={1.15}>💭</Text>
+          </Pressable>
         </View>
         <ModelMissing chosen={model.chosen} onPress={pickModel} />
 
@@ -122,7 +129,13 @@ export function DaemonChat({ daemon, onLeave, ...props }: ChatProps & { daemon: 
         <Composer at={() => `daemon ${daemon.id}`} answering={answering} hint={thread === null ? `Say hello to ${daemon.name}` : 'Message'} onSend={send} onStop={stop} />
         <SongSheet desk={desk} daemon={daemon} />
         <ModelSheet up={choosing} {...model} onClose={() => setChoosing(false)} />
+        <BubblesSheet up={looking} daemon={daemon} settings={props.settings} onClose={() => setLooking(false)} />
       </KeyboardAvoidingView>
+      {bubble && headed > 0 && (
+        <View pointerEvents="box-none" style={[styles.bubble, { top: headed + (thread === null ? 28 : 12) }]}>
+          <Said b={bubble} daemon={daemon} settings={props.settings} />
+        </View>
+      )}
     </View>
   );
 }
@@ -136,5 +149,8 @@ const useStyles = themed((colour) => StyleSheet.create({
   back: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44 },
   pressed: { opacity: 0.5 },
   arrow: { fontSize: 30, lineHeight: 34, color: colour.tint },
+  said: { minHeight: 44, justifyContent: 'center' },
+  saidIcon: { fontSize: 20 },
+  bubble: { position: 'absolute', right: 14, alignItems: 'flex-end' },
   name: { fontFamily: 'Menlo-Bold', fontSize: 18, letterSpacing: 0.5, color: colour.tint },
 }));

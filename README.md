@@ -9,7 +9,8 @@ An iPhone app for the [Tiiny Pocket](https://tiiny.ai), and the small gateway at
 
 - **Regular mode**: chat with your Tiiny's models from anywhere, and download, load, unload and delete them.
 - **DAEMONS mode**: choose a daemon from [DAEMONS](https://github.com/CodeMusic/DAEMONS), a game, and talk with it. It has a
-  personality and moods, a voice your Tiiny makes, and a song of its own. Say **DAY-mons**.
+  personality and moods, a voice your Tiiny makes, and a song of its own. Now and then it looks up and says something in a
+  bubble: a few symbols, each on its note, an announcement under a 📣, or words in its own voice behind a speech key. Say **DAY-mons**.
 - **Commands**: words you type on your phone make your home computer do something: run a script, open a page.
 - **When your Tiiny is away**, another AI at home, or the iPhone's own, can answer instead. You choose which.
 

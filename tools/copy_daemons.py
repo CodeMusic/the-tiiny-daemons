@@ -46,6 +46,7 @@ REPO = Path(__file__).resolve().parent.parent
 COPIES = (
     "src/psyche/personaof.ts", "src/psyche/voices.ts", "src/psyche/gender.ts", "src/psyche/sing.ts",
     "src/machine/say.ts", "src/damagotchi/ownsong.ts", "src/damagotchi/singabout.ts", "src/shared/songmix.ts", "src/game/save/growth.ts", "data/week.json",
+    "src/damagotchi/bubbles.ts", "src/psyche/holidays.ts", "src/psyche/seasons.ts", "data/holidays.json", "data/seasons.json",
 )
 # files the copies import for a type or one function, whose own imports reach the companion's server: the tool cuts
 # the few lines needed out of the source (and fails if they are not there), rather than carry the rest

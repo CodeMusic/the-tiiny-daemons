@@ -283,6 +283,8 @@ class TheCheck(unittest.TestCase):
         (server / "data" / "sounds" / "harp.wav").write_bytes(b"RIFF a harp")
         (server / "data" / "sounds" / "instruments.json").write_text(json.dumps({"harp": dict(HARP, file="harp.wav", edition="CONTENT"), "flute": {}}))
         (server / "data" / "week.json").write_text('{"days": []}', encoding="utf-8")
+        (server / "data" / "holidays.json").write_text('{"rows": []}', encoding="utf-8")
+        (server / "data" / "seasons.json").write_text('{}', encoding="utf-8")
         for rel in cd.COPIES:
             if rel.endswith(".json"):
                 continue
