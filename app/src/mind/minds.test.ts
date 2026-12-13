@@ -162,7 +162,9 @@ describe('talk moves it', () => {
     await settled();
     asked[0].say({ sad: 2 });
     await Promise.all(both);
-    expect(sad()).toBe(3);
+    // both are felt; the second through the memory of the first (T-831, MEMORY-LIT FEELINGS), so a little more than 3
+    expect(sad()).toBeGreaterThanOrEqual(3);
+    expect(sad()).toBeLessThan(3.5);
   });
 
   it('a slider moved meanwhile is not undone', async () => {
@@ -484,6 +486,8 @@ describe('one score at a time, after whatever a person is waiting for', () => {
     await settled(30);
     un();
     expect(asked).toEqual([['chat', 'world', undefined], ['chat', 'tiiny', undefined], ['score', 'world', expect.any(Number)], ['score', 'tiiny', expect.any(Number)]]);
-    expect(moodAt(minds.load(a, cfg), now, cfg).glad).toBe(before + 2);
+    // both moved it, the second through the memory of the first (T-831): a little more than 2
+    expect(moodAt(minds.load(a, cfg), now, cfg).glad).toBeGreaterThanOrEqual(before + 2);
+    expect(moodAt(minds.load(a, cfg), now, cfg).glad).toBeLessThan(before + 2.5);
   });
 });

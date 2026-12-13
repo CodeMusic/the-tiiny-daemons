@@ -9,17 +9,20 @@ copies run unchanged. They carry no note of their own, because a note would coun
 
 - `src/psyche/personaof.ts`, `src/psyche/voices.ts`, `src/psyche/gender.ts`, `src/psyche/sing.ts`
 - `src/machine/say.ts` (`sayable()`, the way DAEMONS is said DAY-mons)
-- `src/damagotchi/ownsong.ts`, `src/damagotchi/singabout.ts` (new words set to a part), `src/shared/songmix.ts`, `src/game/save/growth.ts`
+- `src/damagotchi/ownsong.ts`, `src/damagotchi/singabout.ts` (new words set to a part), `src/shared/songmix.ts`, `src/psyche/songstyle.ts` (how a nature and mood perform a song, which songmix.ts reads), `src/game/save/growth.ts`
 - `src/damagotchi/bubbles.ts` (what the daemon says in a bubble, and when), `src/psyche/holidays.ts`, `src/psyche/seasons.ts`
 - `data/week.json`, `data/holidays.json`, `data/seasons.json`
 - `src/psyche/mind/types.ts`, `src/psyche/mind/curve.ts`, `src/psyche/mind/nature.ts`, `src/psyche/mind/pushes.ts`, `src/psyche/mind/push.ts`,
   `src/psyche/mind/settle.ts`, `src/psyche/mind/restless.ts`, `src/psyche/mind/read.ts`, `src/psyche/mind/hand.ts`, `src/psyche/mind/pack.ts`,
   `src/psyche/mind/index.ts`: ONE MIND's core (T-831), the rules every daemon feels by; `app/src/mind/` is only its adapter
+- `src/psyche/mind/lit/types.ts`, `shape.ts`, `memory.ts`, `inorder.ts`, `atonce.ts`, `callosum.ts`, `index.ts`: MEMORY-LIT FEELINGS (T-831),
+  a memory kept beside each mind and read two ways; and `test/mind/lit-cases.json`, the shared cases `app/src/mind/lit.test.ts` runs on these copies
 
 **Stand-ins**, cut by the tool from named lines of files whose other imports reach the companion's server (each says so in its first line):
 
 - `src/psyche/feelings.ts`: the `Feelings` types that `voices.ts` names
 - `src/game/save/reader.ts`: the one function, `shinyOf`, that `ownsong.ts` re-exports
+- `src/psyche/lean.ts`: each type's side, `TYPE_SIDE`, that MEMORY-LIT FEELINGS' weights read (T-831)
 
 **Trimmed data**, made by the tool from the companion's, to the 399 daemons that have words of their own and the fields the app reads:
 
