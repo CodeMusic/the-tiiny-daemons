@@ -54,6 +54,17 @@ export class Minds {
     }
   }
 
+  /** Its nature as the game has it, with what was set by hand of that: what it goes back to. Never throws. */
+  nature(who: Who): Nature {
+    try {
+      const [row] = this.#sql.all<{ mind: string }>('SELECT mind FROM minds WHERE daemon = ?', who.id);
+      const r = row ? obj(JSON.parse(row.mind)) : {};
+      return { ...who.base.p, ...(r.v === 2 ? traits(r.own) : traits(obj(r.own).p)) };
+    } catch {
+      return { ...who.base.p };
+    }
+  }
+
   /** What it is and feels now, as the core reads it. Never throws. */
   read(who: Who, cfg: MindConfig): State {
     return mindRead(this.load(who, cfg), this.#now(), cfg);
@@ -192,6 +203,12 @@ type Talk = { minds: Minds, daemon: Who, said: string, answered: string, cfg: ()
 export async function talkMoves(ask: AskMind, { minds, daemon, said, answered, cfg }: Talk): Promise<void> {
   try {
     const asked = cfg();
+    // Any answered exchange is time together, whatever it is scored as: RESTLESS is for being left alone (T-831)
+    try {
+      minds.change(daemon, asked, (now, at) => mindPush(now, { kind: 'chat', at, together: true }, at, asked));
+    } catch {
+      // a phone that cannot keep it still has the exchange scored
+    }
     if (!(asked.strength > 0)) return; // talk doesn't move it
     const mind = minds.load(daemon, asked);
     const { thought } = mind;

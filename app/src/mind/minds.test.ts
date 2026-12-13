@@ -136,6 +136,17 @@ describe('talk moves it', () => {
     expect([sad(), moodAt(minds.load(a, cfg), now, cfg).glad]).toEqual([2, 3]);
   });
 
+  it('any answered exchange is time together, even one that moves nothing (T-831)', async () => {
+    now += 8 * HOUR;
+    const going = move();
+    asked[0].say({});
+    await going;
+    expect(minds.read(a, cfg).restless).toBe(0);
+    now += 8 * HOUR;
+    await talkMoves(ask, { minds, daemon: a, said: 'x', answered: 'y', cfg: () => ({ ...cfg, strength: 0 }) });
+    expect(minds.read(a, cfg).restless).toBe(0);
+  });
+
   it('is time together: RESTLESS goes (T-831)', async () => {
     now += 8 * HOUR;
     expect(minds.read(a, cfg).restless).toBeGreaterThan(6);
@@ -304,6 +315,15 @@ describe('its nature', () => {
     minds.setNature(was, cfg, { C: 2 });
     minds.set(was, cfg, { p: { E: -7 } });
     expect(nature()).toEqual({ O: 5, C: 2, E: -7, A: 0, N: 9 });
+  });
+
+  it('as the screen shows it, is not moved by its personality now set by hand (T-831)', () => {
+    minds.setNature(was, cfg, { O: 5 });
+    minds.set(was, cfg, { p: { A: 9 } });
+    expect(minds.nature(is)).toEqual({ ...is.base.p, O: 5 });
+    expect(nature().A).toBe(9);
+    minds.forget(is);
+    expect(minds.nature(is)).toEqual(is.base.p);
   });
 
   it('keeps only what was set by hand of it, not the rest', () => {

@@ -47,9 +47,9 @@ export function MindSettings({ up, daemon, cfg, onChange, onClose }: Props) {
 
 function One({ daemon, cfg }: { daemon: Daemon, cfg: TiinyConfig }) {
   const rounds = useSyncExternalStore(minds.subscribe, minds.rounds);
-  const { state, words } = useMemo(() => {
+  const { state, nature, words } = useMemo(() => {
     const state = minds.read(daemon, cfg); // T-831: the core's reading of it
-    return { state, words: feeling(state).words };
+    return { state, nature: minds.nature(daemon), words: feeling(state).words };
   }, [daemon, cfg, rounds]);
   // Only what was slid is changed, in the mind as it is by then.
   const set = (change: Change) => orSay(() => minds.set(daemon, cfg, change));
@@ -71,9 +71,9 @@ function One({ daemon, cfg }: { daemon: Daemon, cfg: TiinyConfig }) {
         {TRAITS.map((t, i) => <Slider key={t} first={!i} name={TRAIT[t][0]} ends={[TRAIT[t][1], TRAIT[t][2]]} from={-10} to={10} value={state.nature[t]} onChange={(v) => set({ p: { [t]: v } })} />)}
       </Section>
       <Section title="Its nature" note="How far its personality can change from. Its mood at rest comes from it.">
-        {TRAITS.map((t, i) => <Slider key={t} first={!i} name={TRAIT[t][0]} ends={[TRAIT[t][1], TRAIT[t][2]]} from={-10} to={10} value={state.species[t]} onChange={(v) => setNature({ [t]: v })} />)}
+        {TRAITS.map((t, i) => <Slider key={t} first={!i} name={TRAIT[t][0]} ends={[TRAIT[t][1], TRAIT[t][2]]} from={-10} to={10} value={nature[t]} onChange={(v) => setNature({ [t]: v })} />)}
       </Section>
-      {/* T-831 (Chris, 2026-12-13): its mood at rest is worked out from its nature, so it is shown, not set. DRAFT */}
+      {/* T-831 (the user, 2026-12-13): its mood at rest is worked out from its nature, so it is shown, not set. DRAFT */}
       <Section title="Its mood at rest, from its nature">
         {AXES.map((a, i) => <Line key={a} first={!i} name={MOOD[a][0]} note={String(state.base[a])} />)}
       </Section>
