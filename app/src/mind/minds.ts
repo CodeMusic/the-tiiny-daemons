@@ -1,20 +1,28 @@
 // Each daemon's mind, kept on this phone, and what talk does to it. A change is made to the mind as it is kept at that moment, and kept,
 // in one step: so a score that was long in coming undoes nothing that was done meanwhile.
+// T-831: the mind is ONE MIND's core (./core.ts); this file only keeps it, and carries a mind kept by an older build over.
 import type { AskMind } from '../minds/ask';
 import type { Sql } from '../store/chats';
-import { AXES, TRAITS, clamp, isTime } from './curve';
-import { newMind, push, rebase, setBase, setValues, type Change } from './mood';
+import { AXES, TRAITS, mindNew, mindPush, mindRead, mindSetSpecies, mindSetValues, mindSettle, type Change } from './core';
 import { score } from './score';
-import type { Base, Mind, MindConfig, Trait } from './types';
+import type { Mind, MindConfig, Nature, State, TiinyConfig, Trait } from './types';
 
 /** A daemon: its number in the game, and its nature as the game has it. */
-export type Who = { id: number, base: Base };
+export type Who = { id: number, base: { p: Nature } };
 
 /**
- * What is kept of one. Its nature is the game's, which may be written anew, with `own` over it: the values of it set by hand. `set` is
- * the traits set by hand as they are now. The `base` in `mind` is only what it was last worked out with, to tell when the game's has changed.
+ * What is kept of one (v2, T-831). `own` is its nature as set by hand, over the game's. `set` is its personality now as
+ * set by hand, kept as the species value that gives it, so it stays when the game's nature changes and goes when it is
+ * put back to its nature. `game` is the game's nature the mind was last brought to, to tell when it has changed.
  */
-type Kept = { mind: Mind, own: { p: Partial<Base['p']>, m: Partial<Base['m']> }, set: Trait[] };
+type Kept = { v: 2, mind: Mind, own: Partial<Nature>, set: Partial<Nature>, game: Nature };
+
+const num = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
+const clamp = (x: number, lo = -10, hi = 10): number => Math.max(lo, Math.min(hi, x));
+const obj = (x: unknown): Record<string, any> => (x !== null && typeof x === 'object' && !Array.isArray(x) ? x as Record<string, any> : {});
+const natureIn = (x: unknown): x is Nature => TRAITS.every((t) => num(obj(x)[t]));
+const same = (a: Nature, b: Nature): boolean => TRAITS.every((t) => a[t] === b[t]);
+const wanted = ({ own, set }: Kept, game: Nature): Nature => ({ ...game, ...own, ...set });
 
 export class Minds {
   readonly #sql: Sql;
@@ -29,21 +37,37 @@ export class Minds {
   }
 
   /** As it is now: at its nature, if nothing has moved it or what was kept can't be read. Never throws. */
-  load({ id, base }: Who, cfg: MindConfig): Mind {
+  load(who: Who, cfg: MindConfig): Mind {
     const now = this.#now();
     try {
-      const kept = this.#read(id);
-      if (!kept) return newMind(base, now);
-      const current = brought(kept, base, now, cfg);
+      const kept = this.#read(who, now, cfg);
+      if (!kept) return mindNew({ ...who.base.p }, now);
+      const current = brought(kept, who, now, cfg);
       try {
-        this.#write(id, current);
+        this.#write(who.id, current);
       } catch {
         // it will be worked out again from what was kept
       }
       return current.mind;
     } catch {
-      return newMind(base, now);
+      return mindNew({ ...who.base.p }, now);
     }
+  }
+
+  /** Its nature as the game has it, with what was set by hand of that: what it goes back to. Never throws. */
+  nature(who: Who): Nature {
+    try {
+      const [row] = this.#sql.all<{ mind: string }>('SELECT mind FROM minds WHERE daemon = ?', who.id);
+      const r = row ? obj(JSON.parse(row.mind)) : {};
+      return { ...who.base.p, ...(r.v === 2 ? traits(r.own) : traits(obj(r.own).p)) };
+    } catch {
+      return { ...who.base.p };
+    }
+  }
+
+  /** What it is and feels now, as the core reads it. Never throws. */
+  read(who: Who, cfg: MindConfig): State {
+    return mindRead(this.load(who, cfg), this.#now(), cfg);
   }
 
   /** Changes it, and keeps it. Throws if this phone can't. */
@@ -53,17 +77,28 @@ export class Minds {
 
   /** What it is or feels now, set by hand. */
   set(who: Who, cfg: MindConfig, change: Change): void {
-    this.#change(who, cfg, ({ mind, own, set }, now) => ({ mind: setValues(mind, change, now, cfg), own, set: TRAITS.filter((t) => set.includes(t) || change.p?.[t] !== undefined) }));
+    this.#change(who, cfg, (kept, now) => {
+      const mind = mindSetValues(kept.mind, change, now, cfg);
+      const set = { ...kept.set };
+      for (const t of TRAITS) if (num(change.p?.[t])) set[t] = mind.species[t];
+      return { ...kept, mind, set };
+    });
   }
 
-  /** Its nature, set by hand. */
-  setNature(who: Who, cfg: MindConfig, change: Change): void {
-    this.#change(who, cfg, ({ mind, own, set }, now) => ({ mind: setBase(mind, change, now, cfg), own: numbers({ p: { ...own.p, ...change.p }, m: { ...own.m, ...change.m } }), set }));
+  /** Its nature, set by hand: a trait of it. Its mood at rest follows, as the core works it out. */
+  setNature(who: Who, cfg: MindConfig, p: Partial<Nature>): void {
+    this.#change(who, cfg, (kept, now) => {
+      const own = { ...kept.own };
+      const set = { ...kept.set };
+      for (const t of TRAITS) if (num(p[t])) { own[t] = clamp(Math.round(p[t])); delete set[t]; }
+      const next = { ...kept, own, set };
+      return { ...next, mind: mindSetSpecies(kept.mind, wanted(next, kept.game), now, cfg) };
+    });
   }
 
   /** Back to its nature, with what was set by hand of that. */
   calm(who: Who, cfg: MindConfig): void {
-    this.#change(who, cfg, ({ mind, own }, now) => ({ mind: newMind(mind.base, now), own, set: [] }));
+    this.#change(who, cfg, (kept, now) => ({ ...kept, set: {}, mind: mindNew({ ...kept.game, ...kept.own }, now) }));
   }
 
   /** Every daemon back to its nature. */
@@ -94,16 +129,17 @@ export class Minds {
     return () => { this.#told.delete(tell); };
   };
 
-  #change({ id, base }: Who, cfg: MindConfig, work: (kept: Kept, now: number) => Kept): void {
+  #change(who: Who, cfg: MindConfig, work: (kept: Kept, now: number) => Kept): void {
     const now = this.#now();
-    const kept = this.#read(id);
-    this.#write(id, work(kept ? brought(kept, base, now, cfg) : { mind: newMind(base, now), own: { p: {}, m: {} }, set: [] }, now));
+    const kept = this.#read(who, now, cfg);
+    const fresh: Kept = { v: 2, mind: mindNew({ ...who.base.p }, now), own: {}, set: {}, game: { ...who.base.p } };
+    this.#write(who.id, work(kept ? brought(kept, who, now, cfg) : fresh, now));
     this.wake();
   }
 
-  #read(id: number): Kept | null {
-    const [row] = this.#sql.all<{ mind: string }>('SELECT mind FROM minds WHERE daemon = ?', id);
-    return row ? readKept(row.mind) : null;
+  #read(who: Who, now: number, cfg: MindConfig): Kept | null {
+    const [row] = this.#sql.all<{ mind: string }>('SELECT mind FROM minds WHERE daemon = ?', who.id);
+    return row ? readKept(row.mind, who, now, cfg) : null;
   }
 
   #write(id: number, kept: Kept): void {
@@ -111,44 +147,78 @@ export class Minds {
   }
 }
 
-/** Brought up to now, on its nature as it now is. */
-const brought = ({ mind, own, set }: Kept, base: Base, now: number, cfg: MindConfig): Kept =>
-  ({ mind: rebase(mind, { p: { ...base.p, ...own.p }, m: { ...base.m, ...own.m } }, set, now, cfg), own, set });
+/** Brought up to now: onto the game's nature if that has changed since, with what was set by hand over it; then settled. */
+function brought(kept: Kept, { base }: Who, now: number, cfg: MindConfig): Kept {
+  const changed = !same(kept.game, base.p);
+  const game = { ...base.p };
+  const mind = changed ? mindSetSpecies(kept.mind, wanted(kept, game), now, cfg) : kept.mind;
+  return { ...kept, game, mind: mindSettle(mind, now, cfg) };
+}
 
-/** Null if there is no mind in it. Anything else that is wrong with the mind, `settle` puts right. */
-function readKept(text: string): Kept | null {
+/** Null if there is no mind in it. A v1 record (the Tiiny's own rules, before T-831) is carried over. Anything else wrong, the core puts right. */
+function readKept(text: string, who: Who, now: number, cfg: MindConfig): Kept | null {
   try {
-    const { mind, own, set } = JSON.parse(text) as Kept;
-    const { p, m } = mind.base;
-    if (!TRAITS.every((t) => isTime(p[t])) || !AXES.every((a) => isTime(m[a]))) return null;
-    return { mind, own: numbers(own), set: TRAITS.filter((t) => Array.isArray(set) && set.includes(t)) };
+    const r = obj(JSON.parse(text));
+    const mind = obj(r.mind);
+    if (r.v === 2) {
+      if (!natureIn(mind.species)) return null;
+      return { v: 2, mind: mind as Mind, own: traits(r.own), set: traits(r.set), game: natureIn(r.game) ? { ...r.game } : { ...who.base.p } };
+    }
+    const base = obj(mind.base);
+    if (!natureIn(base.p) || !AXES.every((a) => num(obj(base.m)[a]))) return null;
+    return fromV1(mind, traits(obj(r.own).p), who, now, cfg);
   } catch {
     return null;
   }
 }
 
-/** Those of them that are values. */
-function numbers(change: Change | undefined): Kept['own'] {
-  const own: Kept['own'] = { p: {}, m: {} };
-  for (const t of TRAITS) if (isTime(change?.p?.[t])) own.p[t] = clamp(change.p[t]);
-  for (const a of AXES) if (isTime(change?.m?.[a])) own.m[a] = clamp(change.m[a]);
-  return own;
+/**
+ * A mind the Tiiny kept with its own rules: `{ base: { p, m }, p, m, thought, extreme, drifted, seen }`. Its nature
+ * then becomes its species, and how far its personality had come from that becomes drift, within the fence. Its moods,
+ * thought, extremes and the days its traits drifted are kept. Moods set by hand at rest are gone: the core works its
+ * mood at rest out from its nature.
+ */
+function fromV1(old: Record<string, any>, own: Partial<Nature>, who: Who, now: number, cfg: MindConfig): Kept {
+  const species = { ...old.base.p } as Nature;
+  const p = obj(old.p);
+  const drift = Object.fromEntries(TRAITS.map((t) => [t, num(p[t]) ? clamp(Math.round(p[t] - species[t]), -cfg.driftMost, cfg.driftMost) : 0])) as Nature;
+  const mind = { v: 1, species, drift, bond: 0, m: old.m, thought: old.thought, extreme: old.extreme, drifted: old.drifted, together: now, causes: [], seen: old.seen } as unknown as Mind;
+  return { v: 2, mind, own, set: {}, game: { ...who.base.p } };
 }
 
-type Talk = { minds: Minds, daemon: Who, said: string, answered: string, cfg: () => MindConfig };
+/** Those of them that are values. */
+function traits(x: unknown): Partial<Nature> {
+  const out: Partial<Nature> = {};
+  for (const t of TRAITS) if (num(obj(x)[t])) out[t as Trait] = clamp(Math.round(obj(x)[t]));
+  return out;
+}
 
-/** After a reply: has the exchange scored, and moves the mind of the daemon that gave it. `ask` may go only where the message might. Never throws. */
+type Talk = { minds: Minds, daemon: Who, said: string, answered: string, cfg: () => TiinyConfig };
+
+/**
+ * After a reply: has the exchange scored, and moves the mind of the daemon that gave it, as the core's `chat` event: time
+ * together, its shifts multiplied by `strength` before the core holds each to its most. `ask` may go only where the
+ * message might. Never throws.
+ */
 export async function talkMoves(ask: AskMind, { minds, daemon, said, answered, cfg }: Talk): Promise<void> {
   try {
     const asked = cfg();
+    // Any answered exchange is time together, whatever it is scored as: RESTLESS is for being left alone (T-831)
+    try {
+      minds.change(daemon, asked, (now, at) => mindPush(now, { kind: 'chat', at, together: true }, at, asked));
+    } catch {
+      // a phone that cannot keep it still has the exchange scored
+    }
     if (!(asked.strength > 0)) return; // talk doesn't move it
     const mind = minds.load(daemon, asked);
     const { thought } = mind;
     const found = await score(ask, mind, said, answered, { cfg: asked });
     if (!found) return;
-    minds.change(daemon, cfg(), (now, at) => {
+    const c = cfg();
+    const shifts = Object.fromEntries(Object.entries(found.shifts).map(([a, v]) => [a, (v as number) * c.strength]));
+    minds.change(daemon, c, (now, at) => {
       const same = !!thought && now.thought?.axis === thought.axis && now.thought.why === thought.why; // and not another, come meanwhile
-      return push(now, found.shifts, found.why, found.resolved && same, at, cfg());
+      return mindPush(now, { kind: 'chat', at, shifts, why: found.why, resolved: found.resolved && same, together: true }, at, c);
     });
   } catch {
     // its mood is as it was

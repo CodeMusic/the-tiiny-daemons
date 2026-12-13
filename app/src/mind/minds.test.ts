@@ -8,8 +8,14 @@ import { askMinds } from '../minds/chain';
 import { Gateway } from '../net/gateway';
 import { Minds, talkMoves } from './minds';
 import { Scoring } from './scoring';
-import { moodAt, newMind, push, setValues } from './mood';
-import { DEFAULT_MIND, type Mind } from './types';
+import { mindNew, mindPush, mindRead, mindSetValues as setValues } from './core';
+import { DEFAULT_MIND, type Axis, type Mind, type MindConfig, type Nature } from './types';
+
+// T-831: the store keeps ONE MIND's core; these read and move it as the old rules' names did
+const newMind = (base: { p: Nature }, now: number) => mindNew(base.p, now);
+const moodAt = (m: Mind, now: number, c: MindConfig) => mindRead(m, now, c).mood;
+const push = (m: Mind, shifts: Partial<Record<Axis, number>>, why: string, resolved: boolean, at: number, c: MindConfig) => mindPush(m, { kind: 'test', at, shifts, why, resolved }, at, c);
+const rest = (d: { base: { p: Nature } }) => mindRead(mindNew(d.base.p, 0), 0, cfg).base;
 
 const HOUR = 3_600_000;
 const a = daemonOf(343)!;
@@ -38,7 +44,7 @@ describe("a daemon's mind", () => {
   it('is there when the app is opened again, and is its own', () => {
     set(6);
     expect(sad(a, open())).toBe(6);
-    expect(sad(b, open())).toBe(b.base.m.sad);
+    expect(sad(b, open())).toBe(rest(b).sad);
   });
 
   it('is settled on being looked at: time with the app closed counts', () => {
@@ -47,7 +53,7 @@ describe("a daemon's mind", () => {
     const mind = open().load(a, cfg);
     expect(mind.seen).toBe(now);
     expect(mind.extreme.length + Object.keys(mind.drifted).length).toBeGreaterThan(0);
-    expect(JSON.parse(sql.all<{ mind: string }>('SELECT mind FROM minds')[0].mind).mind).toEqual(mind);
+    expect(JSON.parse(sql.all<{ mind: string }>('SELECT mind FROM minds')[0].mind).mind).toEqual(JSON.parse(JSON.stringify(mind)));
   });
 
   it.each(['', '{', 'null', '[]', '7', '"x"', '{}', '{"base":{}}', '{"base":{"p":{},"m":null}}', '{"mind":{"base":{"p":{"O":"x"},"m":{}}}}', '{"mind":{},"own":5,"set":5}'])('that cannot be read is begun afresh: %s', (bad) => {
@@ -61,7 +67,7 @@ describe("a daemon's mind", () => {
   it('that is only partly damaged keeps the rest', () => {
     set(6);
     const kept = JSON.parse(sql.all<{ mind: string }>('SELECT mind FROM minds')[0].mind) as { mind: Mind };
-    sql.run('UPDATE minds SET mind = ?', JSON.stringify({ mind: { ...kept.mind, thought: 5, extreme: [null], drifted: 'x', seen: 'x' }, own: 5, set: 'x' }));
+    sql.run('UPDATE minds SET mind = ?', JSON.stringify({ ...kept, mind: { ...kept.mind, thought: 5, extreme: [null], drifted: 'x', seen: 'x' }, own: 5, set: 'x', game: null }));
     expect(sad()).toBe(6);
   });
 
@@ -80,10 +86,10 @@ describe("a daemon's mind", () => {
     set(6);
     set(6, b);
     minds.calm(a, cfg);
-    expect([sad(a), sad(b)]).toEqual([a.base.m.sad, 6]);
+    expect([sad(a), sad(b)]).toEqual([rest(a).sad, 6]);
     sql.run('INSERT INTO minds (daemon, mind) VALUES (2, ?)', '{');
     minds.calmAll(daemonOf, cfg);
-    expect(sad(b)).toBe(b.base.m.sad);
+    expect(sad(b)).toBe(rest(b).sad);
   });
 
   it('is told of when it changes, and not when it is looked at', () => {
@@ -105,12 +111,49 @@ describe('talk moves it', () => {
   const ask: AskMind = (q) => new Promise((ok) => asked.push({ system: q.system, say: (shifts, rest) => ok({ text: JSON.stringify({ shifts, why: '', resolved: false, ...rest }), by: 'tiiny' }) }));
   const move = (d = a, said = 'x') => talkMoves(ask, { minds, daemon: d, said, answered: 'y', cfg: () => cfg });
   const plain = (d: typeof a) => minds.change(d, cfg, (m, t) => setValues(m, { p: { N: 0 }, m: { sad: 0, glad: 0 } }, t, cfg));
-  const baseOf = (d: typeof a) => ({ ...d, base: { ...d.base, m: { ...d.base.m, sad: 0, glad: 0 } } });
   beforeEach(() => {
     asked = [];
-    minds.load(baseOf(a), cfg);
     plain(a);
     plain(b);
+  });
+
+  it("goes in as the core's chat: bent by its nature, as the core bends it (T-831)", async () => {
+    minds.change(a, cfg, (m, t) => setValues(m, { p: { N: 6 } }, t, cfg));
+    const before = minds.load(a, cfg);
+    const going = move();
+    asked[0].say({ sad: 2 });
+    await going;
+    const want = mindPush(before, { kind: 'chat', at: now, shifts: { sad: 2 }, why: '', together: true }, now, cfg);
+    expect(sad()).toBeCloseTo(mindRead(want, now, cfg).mood.sad);
+    expect(sad()).toBeCloseTo(2.6); // 2 x (1 + 6/20)
+  });
+
+  it('is multiplied by strength before the core holds it to 3 (T-831)', async () => {
+    const twice = { ...cfg, strength: 2 };
+    const going = talkMoves(ask, { minds, daemon: a, said: 'x', answered: 'y', cfg: () => twice });
+    asked[0].say({ sad: 1, glad: 2 });
+    await going;
+    expect([sad(), moodAt(minds.load(a, cfg), now, cfg).glad]).toEqual([2, 3]);
+  });
+
+  it('any answered exchange is time together, even one that moves nothing (T-831)', async () => {
+    now += 8 * HOUR;
+    const going = move();
+    asked[0].say({});
+    await going;
+    expect(minds.read(a, cfg).restless).toBe(0);
+    now += 8 * HOUR;
+    await talkMoves(ask, { minds, daemon: a, said: 'x', answered: 'y', cfg: () => ({ ...cfg, strength: 0 }) });
+    expect(minds.read(a, cfg).restless).toBe(0);
+  });
+
+  it('is time together: RESTLESS goes (T-831)', async () => {
+    now += 8 * HOUR;
+    expect(minds.read(a, cfg).restless).toBeGreaterThan(6);
+    const going = move();
+    asked[0].say({ glad: 1 });
+    await going;
+    expect(minds.read(a, cfg).restless).toBe(0);
   });
 
   it('two messages at once: neither loses the other', async () => {
@@ -233,61 +276,69 @@ describe('in a chat', () => {
 });
 
 describe('its nature', () => {
-  const zero = { p: { O: 0, C: 0, E: 0, A: 0, N: 0 }, m: { glad: 0, mad: 0, sad: 0, afraid: 0, companionship: 0, belonging: 0, engagement: 0, excitement: 0 } };
-  const was = { id: 5, base: zero };
-  const is = { id: 5, base: { p: { ...zero.p, N: 3 }, m: { ...zero.m, sad: 4 } } }; // the game's own, written anew
+  const zero: Nature = { O: 0, C: 0, E: 0, A: 0, N: 0 };
+  const was = { id: 5, base: { p: zero } };
+  const is = { id: 5, base: { p: { ...zero, N: 9 } } }; // the game's own, written anew: afraid at rest 3, glad -3
   const mood = (w = is) => moodAt(minds.load(w, cfg), now, cfg);
-  const touch = () => minds.change(was, cfg, (m, t) => setValues(m, { m: { glad: 4 } }, t, cfg));
+  const nature = (w = is) => mindRead(minds.load(w, cfg), now, cfg).nature;
+  const touch = () => minds.change(was, cfg, (m, t) => setValues(m, { m: { engagement: 4 } }, t, cfg));
 
-  it("is the game's, when the game's changes: an untouched mood fades to it with no jump, and another's fade is left alone", () => {
+  it("is the game's, when the game's changes: each mood fades to its new rest from where it stands, with no jump", () => {
     touch();
     now += HOUR;
-    expect(mood()).toMatchObject({ sad: 0, glad: 3 });
+    expect(mood()).toMatchObject({ afraid: 0, engagement: 3 });
     now += 2 * HOUR;
-    expect(mood()).toMatchObject({ sad: 2, glad: 1 });
+    expect(mood().afraid).toBeCloseTo(1.5);
+    expect(mood().engagement).toBeCloseTo(1.5); // the core fades it afresh, over the return time, from where it stood
     now += 2 * HOUR;
-    expect(mood()).toMatchObject({ sad: 4, glad: 0 });
-    expect(minds.load(is, cfg).base).toEqual(is.base);
+    expect(mood()).toMatchObject({ afraid: 3, glad: -3, engagement: 0 });
+    expect(nature()).toEqual(is.base.p);
   });
 
-  it('an untouched trait follows it, keeping what drift added, within its limit', () => {
-    touch();
-    expect(minds.load(is, cfg).p.N).toBe(3);
-    for (const [drift, p] of [[2, 5], [-2, 1], [9, 7]]) {
+  it('an untouched trait follows it, keeping what drift added, within its fence', () => {
+    for (const [drift, p] of [[2, 11], [-2, 7], [3, 12]]) {
       minds.forget(was);
-      minds.change(was, cfg, (m) => ({ ...m, p: { ...m.p, N: drift } }));
-      expect(minds.load(is, cfg).p.N).toBe(p);
-      expect(minds.load(is, cfg).p.N).toBe(p); // once
+      minds.change(was, cfg, (m) => ({ ...m, drift: { ...m.drift, N: drift } }));
+      expect(nature().N).toBe(Math.min(10, p));
+      expect(nature().N).toBe(Math.min(10, p)); // once
     }
   });
 
   it('a score that comes first after the change sees it too', () => {
     touch();
     minds.change(is, cfg, (m) => m);
-    expect(minds.load(is, cfg)).toMatchObject({ base: is.base, p: { N: 3 } });
+    expect(minds.load(is, cfg).species).toEqual(is.base.p);
   });
 
   it('a value set by hand stays as it was set: of its nature, or of its personality now', () => {
-    minds.setNature(was, cfg, { p: { O: 5 }, m: { sad: -6 } });
-    minds.setNature(was, cfg, { p: { C: 2 } });
-    minds.set(was, cfg, { p: { N: -7 } });
-    const mind = minds.load(is, cfg);
-    expect(mind.base.m.sad).toBe(-6);
-    expect(mind.base.p).toMatchObject({ O: 5, C: 2, N: 3 });
-    expect(mind.p.N).toBe(-7);
+    minds.setNature(was, cfg, { O: 5 });
+    minds.setNature(was, cfg, { C: 2 });
+    minds.set(was, cfg, { p: { E: -7 } });
+    expect(nature()).toEqual({ O: 5, C: 2, E: -7, A: 0, N: 9 });
+  });
+
+  it('as the screen shows it, is not moved by its personality now set by hand (T-831)', () => {
+    minds.setNature(was, cfg, { O: 5 });
+    minds.set(was, cfg, { p: { A: 9 } });
+    expect(minds.nature(is)).toEqual({ ...is.base.p, O: 5 });
+    expect(nature().A).toBe(9);
+    minds.forget(is);
+    expect(minds.nature(is)).toEqual(is.base.p);
   });
 
   it('keeps only what was set by hand of it, not the rest', () => {
-    minds.setNature(was, cfg, { m: { sad: -6 } });
-    expect(JSON.parse(sql.all<{ mind: string }>('SELECT mind FROM minds')[0].mind).own).toEqual({ p: {}, m: { sad: -6 } });
+    minds.setNature(was, cfg, { O: 5 });
+    minds.set(was, cfg, { p: { E: -7 } });
+    const kept = JSON.parse(sql.all<{ mind: string }>('SELECT mind FROM minds')[0].mind);
+    expect([kept.v, kept.own, kept.set, kept.game]).toEqual([2, { O: 5 }, { E: -7 }, zero]);
   });
 
-  it("gone back to, is with what was set by hand; the game's own values are without", () => {
-    minds.setNature(was, cfg, { m: { sad: -6 } });
-    minds.set(was, cfg, { p: { N: -7 }, m: { sad: 9 } });
+  it("gone back to, is with what was set by hand of its nature; its personality now set by hand is not", () => {
+    minds.setNature(was, cfg, { O: 5 });
+    minds.set(was, cfg, { p: { E: -7 }, m: { sad: 9 } });
     minds.calm(is, cfg);
-    expect(minds.load(is, cfg)).toMatchObject({ base: { m: { sad: -6 } }, p: { N: 3 } });
-    expect(mood().sad).toBe(-6);
+    expect(nature()).toEqual({ ...is.base.p, O: 5 });
+    expect(mood().sad).toBe(0);
     minds.forget(is);
     expect(minds.load(is, cfg)).toEqual(newMind(is.base, now));
   });
@@ -295,7 +346,52 @@ describe('its nature', () => {
   it('all at once, each goes back to its own, as the game has it now', () => {
     touch();
     minds.calmAll((id) => (id === 5 ? is : null), cfg);
-    expect(mood()).toMatchObject({ sad: 4, glad: 0 });
+    expect(mood()).toMatchObject({ afraid: 3, engagement: 0 });
+  });
+});
+
+describe('a mind kept by the build before ONE MIND (T-831)', () => {
+  const zeroM = { glad: 0, mad: 0, sad: 0, afraid: 0, companionship: 0, belonging: 0, engagement: 0, excitement: 0 };
+  const who = { id: 7, base: { p: { O: 0, C: 0, E: 0, A: 0, N: 2 } } };
+  const stamped = (v: Record<string, number>) => Object.fromEntries(Object.entries({ ...zeroM, ...v }).map(([k, x]) => [k, { v: x, at: now - HOUR }]));
+  const v1 = (over: object = {}) => JSON.stringify({
+    mind: { base: { p: who.base.p, m: { ...zeroM, sad: 1 } }, p: { ...who.base.p, N: 5, O: 7 }, m: stamped({ sad: 7, mad: 4 }), thought: { axis: 'sad', why: 'Sam left', rounds: 2, since: now - HOUR },
+      extreme: [], drifted: { N: now - 2 * HOUR }, seen: now - HOUR, ...over },
+    own: { p: { A: 3 }, m: { sad: 1 } }, set: ['N'],
+  });
+  const keptAs = (text: string) => sql.run('INSERT OR REPLACE INTO minds (daemon, mind) VALUES (?, ?)', who.id, text);
+
+  it('is carried over: its moods, thought and drift kept, nothing put back to calm', () => {
+    keptAs(v1());
+    const m = minds.load(who, cfg);
+    expect(m.species).toEqual(who.base.p);
+    expect(m.drift).toMatchObject({ N: 3, O: 4 }); // 7 from its nature, fenced at 4
+    expect(m.thought).toMatchObject({ axis: 'sad', why: 'Sam left' });
+    expect(m.drifted.N).toBe(now - 2 * HOUR);
+    const s = mindRead(m, now, cfg);
+    expect(s.mood.sad).toBe(7); // held by its thought
+    expect(s.mood.mad).toBeCloseTo(3); // 4, an hour of four down to 0
+    expect(s.restless).toBe(0); // not left alone since the epoch
+  });
+
+  it('keeps its nature set by hand, and drops its moods at rest set by hand', () => {
+    keptAs(v1());
+    minds.load(who, cfg);
+    const kept = JSON.parse(sql.all<{ mind: string }>('SELECT mind FROM minds')[0].mind);
+    expect([kept.v, kept.own, kept.set]).toEqual([2, { A: 3 }, {}]);
+  });
+
+  it('that cannot be read is calm, and nothing throws', () => {
+    for (const bad of ['{"mind":3}', JSON.stringify({ mind: { base: { p: who.base.p, m: 'x' } } }), JSON.stringify({ v: 2, mind: { species: 'x' } })]) {
+      keptAs(bad);
+      expect(minds.load(who, cfg), bad).toEqual(mindNew(who.base.p, now));
+    }
+  });
+
+  it('only partly sound, keeps what is', () => {
+    keptAs(v1({ thought: 5, extreme: [null], drifted: 'x', seen: 'x', m: { sad: { v: 'x' } } }));
+    const m = minds.load(who, cfg);
+    expect([m.thought, m.drift.N]).toEqual([null, 3]);
   });
 });
 

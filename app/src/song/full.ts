@@ -7,6 +7,7 @@ import { musicWords } from '../../vendor/companion/src/psyche/sing';
 import { SONG_COMMAND } from '../commands/run';
 import { fits } from '../commands/match';
 import type { Daemon } from '../daemons/catalog';
+import { mindRead } from '../mind/core';
 import type { Mind, MindConfig } from '../mind/types';
 import { oneFeeling, moodWords, personalityWords, toDaemon } from '../mind/words';
 import { askOnce, type AskMind } from '../minds/ask';
@@ -135,11 +136,11 @@ function fitted(daemon: Daemon, lyrics: string): string {
 
 // Neither its entry nor what it says of itself: a model given those only says them back (daemons/prompt.ts).
 function who({ name, types }: Daemon, mind: Mind, cfg: MindConfig): { system: string, shortSystem: string } {
-  const now = Date.now();
-  const is = `You are ${name}, a ${types.join('/')} daemon: a small creature who sings. Your personality: ${personalityWords(mind.p)}.`;
+  const state = mindRead(mind, Date.now(), cfg); // T-831: the core's reading of it
+  const is = `You are ${name}, a ${types.join('/')} daemon: a small creature who sings. Your personality: ${personalityWords(state.nature)}.`;
   return {
-    system: `${is} ${moodWords(mind, now, cfg)} Let these colour the song without being named in it. ${ANSWER}`,
-    shortSystem: `${is} Your mood now: ${toDaemon(oneFeeling(mind, now, cfg)) || 'at ease'}. ${ANSWER}`,
+    system: `${is} ${moodWords(state)} Let these colour the song without being named in it. ${ANSWER}`,
+    shortSystem: `${is} Your mood now: ${toDaemon(oneFeeling(state)) || 'at ease'}. ${ANSWER}`,
   };
 }
 
@@ -171,7 +172,7 @@ const firstLine = (lyrics: string): string => cut((linesOf(lyrics)[0] ?? '').rep
 
 function styleOf(daemon: Daemon, mind: Mind, cfg: MindConfig): string {
   const song = ownSong(daemon);
-  return ['a gentle song with a harp', song && `${song.key}, ${song.bpm} beats a minute`, toDaemon(oneFeeling(mind, Date.now(), cfg))].filter(Boolean).join(', ');
+  return ['a gentle song with a harp', song && `${song.key}, ${song.bpm} beats a minute`, toDaemon(oneFeeling(mindRead(mind, Date.now(), cfg)))].filter(Boolean).join(', ');
 }
 
 // DRAFT, all of them.

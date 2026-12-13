@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { DEFAULT_CONFIG } from '../mind/core';
 import { defaultSettings, loadSettings, saveSettings, type Keep } from './settings';
 
 let kept: Map<string, string>;
@@ -15,7 +16,7 @@ describe('settings', () => {
       models: { large: '', quick: '', voice: '', music: '' },
       instructions: '', profile: { name: '', picture: '', about: '' },
       away: { home: true, world: false, phone: true },
-      mind: { strength: 1, returnHours: 4, ruminate: true, maxRounds: 3, drift: true, driftHours: 6, driftMost: 4, driftAt: 8, driftDays: 3, driftEvery: 1 },
+      mind: { ...DEFAULT_CONFIG, strength: 1 }, // T-831: the core's numbers, and the Tiiny's one of its own
       commandsOff: [], experiments: false,
     });
   });
@@ -49,6 +50,15 @@ describe('settings', () => {
     expect(s.url).toBe('https://a.example');
     expect(s.away).toEqual({ home: false, world: false, phone: true });
     expect(s.mind.returnHours).toBe(4);
+  });
+
+  it("kept by the build before ONE MIND, the mind's numbers carry over and the core's new ones take their defaults (T-831)", () => {
+    kept.set('settings', JSON.stringify({ mind: { strength: 0.5, returnHours: 6, ruminate: true, maxRounds: 3, drift: true, driftHours: 6, driftMost: 4, driftAt: 8, driftDays: 3, driftEvery: 1 } }));
+    const { mind } = loadSettings(keep);
+    expect(mind.strength).toBe(0.5);
+    expect(mind.returnHours).toBe(6);
+    expect(mind.restlessPerH).toBe(DEFAULT_CONFIG.restlessPerH);
+    expect(mind.healDays).toBe(DEFAULT_CONFIG.healDays);
   });
 
   it('damaged, they start again rather than stop the app', () => {

@@ -1,4 +1,4 @@
-import { DEFAULT_MIND, type MindConfig } from '../mind/types';
+import { DEFAULT_MIND, type TiinyConfig } from '../mind/types';
 import type { PhoneKind } from '../net/gateway';
 
 /** Everything kept about this phone but its key, which is in the keychain only (store/key.ts). "" is not chosen yet. */
@@ -12,7 +12,7 @@ export type Settings = {
   instructions: string;
   profile: { name: string, picture: string, about: string };
   away: { home: boolean, world: boolean, phone: boolean };
-  mind: MindConfig;
+  mind: TiinyConfig;
   /** The ids of the commands that are off for this phone. */
   commandsOff: string[];
   /** Whether what is still being tried out may be used. */
