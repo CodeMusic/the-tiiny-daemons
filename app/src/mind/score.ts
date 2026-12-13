@@ -1,7 +1,7 @@
 // What an exchange did to a daemon's feelings, as a model reads it. What the model says is not to be trusted: it is only ever a few
 // small numbers, a few plain words, and a yes or no. Every word here is DRAFT, and is for a model.
 import { askOnce, type AskMind } from '../minds/ask';
-import { AXES, clamp, isTime as isNumber } from './curve';
+import { AXES, mindRead } from './core';
 import { DEFAULT_MIND, type Axis, type Mind, type MindConfig } from './types';
 import { feeling } from './words';
 
@@ -39,7 +39,7 @@ function systemFor(mind: Mind, now: number, cfg: MindConfig): string {
       + 'glad; mad (at the person); sad; afraid; companionship (lonely to close to the person); belonging (uncared for to cared for); engagement (bored to absorbed); excitement (flat to thrilled).',
     'Danger or the dark makes it more afraid, and being made safe, less. Being left makes it lonely (companionship below 0), and their coming back, close (above 0). Praise makes it glad and cared for. Unkindness makes it sad or mad.',
     'why: at most eight plain words on what the person did.',
-    `Before this, the daemon felt: ${feeling(mind, now, cfg).words}.`,
+    `Before this, the daemon felt: ${feeling(mindRead(mind, now, cfg)).words}.`,
     mind.thought
       ? `It keeps thinking of this: "${mind.thought.why}". resolved: true only if the person talked that through with it, so that it can let it go.`
       : 'resolved: false.',
@@ -60,6 +60,8 @@ function read(text: string): Score | null {
   return resolved || Object.keys(shifts).length ? { shifts, why: plain(found.why), resolved } : null;
 }
 
+const isNumber = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
+const clamp = (n: number, _f: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, n));
 const isObject = (x: unknown): x is Record<string, unknown> => x !== null && typeof x === 'object' && !Array.isArray(x);
 
 /** The first sentence of it, as words and nothing else: it will be read by a model again, and shown. */

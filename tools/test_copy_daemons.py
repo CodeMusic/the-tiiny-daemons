@@ -94,13 +94,11 @@ class TheData(unittest.TestCase):
 
     def test_base_values_are_in_range_and_follow_the_rule(self):
         for r in rows():
-            p, m = r["base"]["p"], r["base"]["m"]
+            p = r["base"]["p"]
+            self.assertEqual(sorted(r["base"]), ["p"], r["name"])  # T-831: its mood at rest is the core's to work out
             self.assertEqual(sorted(p), sorted(TRAITS))
-            self.assertEqual(sorted(m), sorted(MOODS))
             self.assertTrue(all(-6 <= v <= 6 for v in p.values()), r["name"])
-            self.assertTrue(all(-4 <= v <= 4 for v in m.values()), r["name"])
             self.assertEqual(p, cd.base_traits(r["types"]), r["name"])
-            self.assertEqual(m, cd.base_moods(p), r["name"])
 
     def test_every_type_has_a_row_in_the_draft_table(self):
         seen = {t for r in rows() for t in r["types"]}
@@ -222,11 +220,6 @@ class TheBaseValues(unittest.TestCase):
         self.assertEqual(cd.base_traits(["LOGIC", "SWARM"]), want)
         self.assertEqual(cd.base_traits(["LOGIC"]), {t: a[t] for t in TRAITS})
 
-    def test_moods_come_from_traits(self):
-        p = {"O": 6, "C": 0, "E": -6, "A": 3, "N": 6}
-        self.assertEqual(cd.base_moods(p), {"glad": -2, "mad": 0, "sad": 0, "afraid": 2, "companionship": 1, "belonging": 0, "engagement": 2, "excitement": -2})
-        self.assertNotIn("-0", json.dumps(cd.base_moods({"O": 0, "C": 0, "E": 0, "A": 0, "N": 0})))
-
 
 class TheSecretsScan(unittest.TestCase):
     def test_a_hit_names_file_and_row_and_never_the_text(self):
@@ -316,7 +309,7 @@ class TheCheck(unittest.TestCase):
         self.assertEqual(code, 0, said)
         d = json.loads((self.repo / "app/data/daemons.json").read_text(encoding="utf-8"))
         self.assertEqual([r["name"] for r in d], ["ALPHA", "BETA GAMMA", "DELTA"])
-        self.assertEqual(d[1]["base"]["p"], cd.base_traits(["LOGIC", "SWARM"]))
+        self.assertEqual(d[1]["base"], {"p": cd.base_traits(["LOGIC", "SWARM"])})  # T-831: no moods at rest
         self.assertTrue((self.repo / "app/data/sprites/2.png").exists())
 
     def test_the_harp_comes_with_how_it_is_played(self):

@@ -1,7 +1,7 @@
 import { beforeEach, expect, it } from 'vitest';
 import { Answers } from '../chat/answers';
 import { Runs, type Files } from '../commands/runs';
-import { moodAt } from '../mind/mood';
+import { mindRead } from '../mind/core';
 import { Minds } from '../mind/minds';
 import { defaultSettings } from '../store/settings';
 import { Chats, type Sql } from '../store/chats';
@@ -77,8 +77,8 @@ it('leaves what it is like, how it feels, and how it sounds', () => {
   const before = minds.load(first, cfg);
   forgetTalk(first, deps);
   const after = new Minds(sql).load(first, cfg);
-  expect(after.p).toEqual(before.p);
-  expect(moodAt(after, before.seen, cfg)).toEqual(moodAt(before, before.seen, cfg));
+  expect(mindRead(after, before.seen, cfg).nature).toEqual(mindRead(before, before.seen, cfg).nature);
+  expect(mindRead(after, after.seen, cfg).mood).toEqual(mindRead(before, after.seen, cfg).mood); // read at one moment: the core never reads behind what it has seen
   expect(new Voices(sql).recipe(first)).toBe('A voice like gravel.');
 });
 

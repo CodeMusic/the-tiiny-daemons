@@ -17,7 +17,7 @@ Exit codes:  0 the copies are current (or were just written)
 Imports beyond the standard library: Pillow (to read the 64x64 sprites). Python 3.9+. No network.
 
 What it writes (nothing is ever edited by hand; --check regenerates all of it and compares):
-  app/data/daemons.json         one row each: id, name, types, category, entry, said, sprite, palette{light,dark}, base{p,m}
+  app/data/daemons.json         one row each: id, name, types, category, entry, said, sprite, palette{light,dark}, base{p} (T-831: its mood at rest is the core's to work out)
   app/data/sprites/<id>.png     the sprites, byte for byte; app/data/sprites.ts names them (React Native needs static requires)
   app/data/harp.ts              the harp that plays their songs, one note of it
   app/vendor/companion/         the companion's own files, copied byte for byte (COPIES); two STAND-INS cut from named
@@ -100,13 +100,6 @@ def base_traits(types) -> dict:
             v += TYPE_TRAITS[ty][t] * (1 if i == 0 else 0.5)
         out[t] = max(-6, min(6, round_half_away(v)))
     return out
-
-
-def base_moods(p: dict) -> dict:
-    """glad = -N/3, afraid = N/3, companionship = A/3, excitement = E/3, engagement = O/3, the rest 0"""
-    third = lambda x: round_half_away(x / 3)  # noqa: E731
-    return {"glad": third(-p["N"]), "mad": 0, "sad": 0, "afraid": third(p["N"]), "companionship": third(p["A"]),
-            "belonging": 0, "engagement": third(p["O"]), "excitement": third(p["E"])}
 
 
 # ---- colour ---------------------------------------------------------------------------------------------------------
@@ -387,7 +380,7 @@ def build(source: Path, expect: int = EXPECT) -> dict:
         out["app/data/sprites/%s.png" % k] = art.read_bytes()
         rows.append({"id": int(k), "name": v["name"], "types": v["types"], "category": v["category"],
                      "entry": " ".join(v["entry"]["CONTENT"].split()), "said": v["said"], "sprite": "sprites/%s.png" % k,
-                     "palette": palettes(load_pixels(art)), "base": {"p": p, "m": base_moods(p)}})
+                     "palette": palettes(load_pixels(art)), "base": {"p": p}})  # T-831: its mood at rest the core works out from p
         sprites.append(k)
     out["app/data/daemons.json"] = dump_lines(rows)
     out["app/data/sprites.ts"] = (

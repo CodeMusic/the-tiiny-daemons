@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DAEMONS, daemonOf } from '../daemons/catalog';
-import { AXES } from '../mind/curve';
-import type { Axis, Mind } from '../mind/types';
+import { mindNew } from '../mind/core';
+import type { Mind } from '../mind/types';
 import type { AskMind, Question } from '../minds/ask';
 import { Gateway, type Job, type SongRequest } from '../net/gateway';
 import { defaultSettings } from '../store/settings';
@@ -13,11 +13,12 @@ const cub = daemonOf(1)!;
 const part = ownSong(cub)!;
 const four = 'Rain on the window\nRain on the stair\nSoft little footsteps\nGoing nowhere';
 const cfg = defaultSettings().mind;
-const all = <T>(of: T) => Object.fromEntries(AXES.map((a) => [a, of])) as Record<Axis, T>;
 const none = { O: 0, C: 0, E: 0, A: 0, N: 0 };
-const blank = ({ p = none, sad = 0 } = {}): Mind => ({
-  base: { p: none, m: all(0) }, p, m: { ...all({ v: 0, at: 0 }), sad: { v: sad, at: Date.now() } }, thought: null, extreme: [], drifted: {}, seen: Date.now(),
-});
+const blank = ({ p = none, sad = 0 } = {}): Mind => {
+  const mind = mindNew(p, Date.now());
+  mind.m.sad = { v: sad, at: Date.now() };
+  return mind;
+};
 const around = (say: string | ((q: Question) => string)) => {
   const questions: Question[] = [];
   const ask: AskMind = async (q, hear) => {

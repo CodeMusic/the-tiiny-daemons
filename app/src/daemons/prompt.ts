@@ -1,6 +1,7 @@
 // Who a daemon is, said to whichever model answers for it. Every word here is DRAFT, and is for a model: nobody else sees it.
 import { personaOf, speciesFacts } from '../../vendor/companion/src/psyche/personaof';
 import { personWords } from '../chat/turns';
+import { mindRead } from '../mind/core';
 import type { Mind } from '../mind/types';
 import { feeling, moodWords, oneFeeling, personalityWords, toDaemon } from '../mind/words';
 import type { Settings } from '../store/settings';
@@ -23,12 +24,13 @@ export function systemFor(daemon: Daemon, mind: Mind, settings: Said, { short, n
 // And no lists of rules: they make some models think aloud first.
 
 function fullFor({ id, name, entry, said }: Daemon, mind: Mind, { instructions, profile, mind: cfg }: Said, now: number): string {
-  const { off, words } = feeling(mind, now, cfg);
+  const state = mindRead(mind, now, cfg); // T-831: the core's reading of it
+  const { off, words } = feeling(state);
   const person = profile.name.trim() || 'the person you are talking with';
   return together([
     personaOf({ ...speciesFacts(id, ''), said: undefined, entry: undefined }, { person }),
     `The person has already read of your life, so live from it, but don't say it back. Most talk is of other things: let it show only a little, in what you notice. What you have said of yourself: ${said} What is told of you: ${entry}`,
-    `Your personality: ${personalityWords(mind.p)}.\n${moodWords(mind, now, cfg)}`,
+    `Your personality: ${personalityWords(state.nature)}.\n${moodWords(state)}`,
     `Talk with the person as ${name} would if it truly heard them: as a creature and a friend, not an assistant. Answer the last thing they said: what they asked, told you or did, and never with an answer that you have given already: asked the same thing again, tell of something else. `
       + 'Plain words, one to three short sentences, more only when needed, and only what you would say aloud: never tell what your body is doing, and not your name first. '
       + 'Asked something ordinary, such as a sum, a fact or a recipe, help properly, and never make up a fact. '
@@ -40,9 +42,10 @@ function fullFor({ id, name, entry, said }: Daemon, mind: Mind, { instructions, 
 }
 
 function shortFor({ name, types, said }: Daemon, mind: Mind, { instructions, profile, mind: cfg }: Said, now: number): string {
+  const state = mindRead(mind, now, cfg);
   const parts = [
     `You are ${name}, a ${types.join('/')} daemon, a small creature. Live from what you say of yourself, but don't say it back, since the person has read it. You say of yourself: ${said}`,
-    `Your personality: ${personalityWords(mind.p)}. Your mood now: ${toDaemon(oneFeeling(mind, now, cfg)) || 'at ease'}.`,
+    `Your personality: ${personalityWords(state.nature)}. Your mood now: ${toDaemon(oneFeeling(state)) || 'at ease'}.`,
     `Talk as ${name}, a friend. Answer the last thing the person said, in one to three short, plain, new sentences. Asked something ordinary, help. Asked about yourself, tell in new words what matters in what you say of yourself, as your personality and mood would. Asked how you feel, say that mood.`,
   ];
   const named = { name: cut(profile.name, NAME_MAX), about: '' };

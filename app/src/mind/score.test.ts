@@ -1,13 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
 import { daemonOf } from '../daemons/catalog';
 import type { AskMind, Question } from '../minds/ask';
-import { newMind, push, setValues } from './mood';
+import { mindNew as newMind, mindPush, mindSetValues as setValues } from './core';
+import type { Axis, Mind, MindConfig } from './types';
+const push = (m: Mind, shifts: Partial<Record<Axis, number>>, why: string, resolved: boolean, at: number, c: MindConfig) => mindPush(m, { kind: 'test', at, shifts, why, resolved }, at, c);
 import { score } from './score';
 import { DEFAULT_MIND } from './types';
 
 const now = 1_700_000_000_000;
 const frost = daemonOf(343)!;
-const mind = newMind(frost.base, now);
+const mind = newMind(frost.base.p, now);
 const says = (text: string): AskMind => async () => ({ text, by: 'tiiny' });
 const of = (text: string) => score(says(text), mind, 'Hello', 'Hi.');
 
