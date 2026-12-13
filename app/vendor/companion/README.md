@@ -12,6 +12,9 @@ copies run unchanged. They carry no note of their own, because a note would coun
 - `src/damagotchi/ownsong.ts`, `src/damagotchi/singabout.ts` (new words set to a part), `src/shared/songmix.ts`, `src/game/save/growth.ts`
 - `src/damagotchi/bubbles.ts` (what the daemon says in a bubble, and when), `src/psyche/holidays.ts`, `src/psyche/seasons.ts`
 - `data/week.json`, `data/holidays.json`, `data/seasons.json`
+- `src/psyche/mind/types.ts`, `src/psyche/mind/curve.ts`, `src/psyche/mind/nature.ts`, `src/psyche/mind/pushes.ts`, `src/psyche/mind/push.ts`,
+  `src/psyche/mind/settle.ts`, `src/psyche/mind/restless.ts`, `src/psyche/mind/read.ts`, `src/psyche/mind/hand.ts`, `src/psyche/mind/pack.ts`,
+  `src/psyche/mind/index.ts`: ONE MIND's core (T-831), the rules every daemon feels by; `app/src/mind/` is only its adapter
 
 **Stand-ins**, cut by the tool from named lines of files whose other imports reach the companion's server (each says so in its first line):
 

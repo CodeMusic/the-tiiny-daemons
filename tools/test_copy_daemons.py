@@ -332,6 +332,19 @@ class TheCheck(unittest.TestCase):
         self.assertEqual(code, 3)
         self.assertIn("harp", said)
 
+    def test_the_mind_core_is_copied_whole(self):
+        # T-831: ONE MIND's core, every file of it, so the Tiiny feels by the same rules as the companion
+        core = ["types", "curve", "nature", "pushes", "push", "settle", "restless", "read", "hand", "pack", "index"]
+        self.assertEqual([r for r in cd.COPIES if r.startswith("src/psyche/mind/")], ["src/psyche/mind/%s.ts" % n for n in core])
+        self.run_tool("--write")
+        src = self.src / "server/src/psyche/mind/index.ts"
+        out = self.repo / "app/vendor/companion/src/psyche/mind/index.ts"
+        self.assertEqual(out.read_bytes(), src.read_bytes())
+        src.write_text(src.read_text(encoding="utf-8") + "// moved on\n", encoding="utf-8")
+        code, said = self.run_tool("--check")
+        self.assertEqual(code, 1, said)
+        self.assertIn("mind/index.ts", said)
+
     def test_a_changed_copy_is_stale(self):
         self.run_tool("--write")
         target = self.repo / "app/vendor/companion/src/psyche/gender.ts"
