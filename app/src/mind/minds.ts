@@ -3,7 +3,9 @@
 // T-831: the mind is ONE MIND's core (./core.ts); this file only keeps it, and carries a mind kept by an older build over.
 import type { AskMind } from '../minds/ask';
 import type { Sql } from '../store/chats';
-import { AXES, TRAITS, mindNew, mindPush, mindRead, mindSetSpecies, mindSetValues, mindSettle, type Change } from './core';
+import { AXES, LIT_CONFIG, TRAITS, TYPE_SIDE, litFold, litPush, memoryNormalize, mindNew, mindPush, mindRead, mindSetSpecies, mindSetValues, mindSettle, type Change, type LitEvent, type LitWho, type Memory } from './core';
+import { daemonOf } from '../daemons/catalog';
+import { topicsOf } from './topics';
 import { score } from './score';
 import type { Mind, MindConfig, Nature, State, TiinyConfig, Trait } from './types';
 
@@ -15,7 +17,25 @@ export type Who = { id: number, base: { p: Nature } };
  * set by hand, kept as the species value that gives it, so it stays when the game's nature changes and goes when it is
  * put back to its nature. `game` is the game's nature the mind was last brought to, to tell when it has changed.
  */
-type Kept = { v: 2, mind: Mind, own: Partial<Nature>, set: Partial<Nature>, game: Nature };
+type Kept = { v: 2, mind: Mind, own: Partial<Nature>, set: Partial<Nature>, game: Nature, memory?: Memory };
+
+/**
+ * T-831: who a daemon is to its memory (MEMORY-LIT FEELINGS): its number as its seed, its two types' sides from the
+ * catalog (none known: both weighed alike), and this phone's offset from UTC for the hour it came at.
+ */
+export function litWho({ id }: Who, now: number): LitWho {
+  const types = daemonOf(id)?.types ?? [];
+  const sides = types.map((t) => TYPE_SIDE[t]).filter((x): x is 'REASON' | 'INSTINCT' => !!x);
+  return { seed: id, sides, offsetMin: -new Date(now).getTimezoneOffset() };
+}
+
+/** The night a memory is folded at: the last 4 a.m. here. */
+export function lastFold(now: number): number {
+  const d = new Date(now);
+  d.setHours(4, 0, 0, 0);
+  if (d.getTime() > now) d.setDate(d.getDate() - 1);
+  return d.getTime();
+}
 
 const num = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
 const clamp = (x: number, lo = -10, hi = 10): number => Math.max(lo, Math.min(hi, x));
@@ -73,6 +93,23 @@ export class Minds {
   /** Changes it, and keeps it. Throws if this phone can't. */
   change(who: Who, cfg: MindConfig, work: (mind: Mind, now: number) => Mind): void {
     this.#change(who, cfg, (kept, now) => ({ ...kept, mind: work(kept.mind, now) }));
+  }
+
+  /**
+   * T-831: an event felt through its memory (MEMORY-LIT FEELINGS): the memory folded at the first event after the night,
+   * then IN ORDER, AT ONCE and the corpus callosum make the one push the core takes; what was felt is remembered. The memory
+   * stays on this phone, beside the mind: it is never sent. Throws if this phone can't keep it.
+   */
+  feel(who: Who, cfg: MindConfig, make: (mind: Mind, now: number) => LitEvent | null): void {
+    this.#change(who, cfg, (kept, now) => {
+      const e = make(kept.mind, now);
+      if (!e) return kept;
+      const lit = litWho(who, now);
+      let memory = memoryNormalize(kept.memory);
+      if (memory.folded < lastFold(now)) memory = litFold(memory, now, LIT_CONFIG, lit.offsetMin);
+      const r = litPush(kept.mind, memory, e, now, lit, cfg);
+      return { ...kept, mind: r.mind, memory: r.memory };
+    });
   }
 
   /** What it is or feels now, set by hand. */
@@ -162,7 +199,8 @@ function readKept(text: string, who: Who, now: number, cfg: MindConfig): Kept | 
     const mind = obj(r.mind);
     if (r.v === 2) {
       if (!natureIn(mind.species)) return null;
-      return { v: 2, mind: mind as Mind, own: traits(r.own), set: traits(r.set), game: natureIn(r.game) ? { ...r.game } : { ...who.base.p } };
+      return { v: 2, mind: mind as Mind, own: traits(r.own), set: traits(r.set), game: natureIn(r.game) ? { ...r.game } : { ...who.base.p },
+               ...(r.memory ? { memory: memoryNormalize(r.memory) } : {}) };   // T-831: kept before memory came, it has none
     }
     const base = obj(mind.base);
     if (!natureIn(base.p) || !AXES.every((a) => num(obj(base.m)[a]))) return null;
@@ -216,9 +254,10 @@ export async function talkMoves(ask: AskMind, { minds, daemon, said, answered, c
     if (!found) return;
     const c = cfg();
     const shifts = Object.fromEntries(Object.entries(found.shifts).map(([a, v]) => [a, (v as number) * c.strength]));
-    minds.change(daemon, c, (now, at) => {
+    const tags = topicsOf(said);   // T-831: what it was about, for memory: its own words, by pattern
+    minds.feel(daemon, c, (now, at) => {
       const same = !!thought && now.thought?.axis === thought.axis && now.thought.why === thought.why; // and not another, come meanwhile
-      return mindPush(now, { kind: 'chat', at, shifts, why: found.why, resolved: found.resolved && same, together: true }, at, c);
+      return { kind: 'chat', at, shifts, why: found.why, resolved: found.resolved && same, together: true, tags };
     });
   } catch {
     // its mood is as it was
