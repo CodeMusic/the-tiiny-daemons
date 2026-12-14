@@ -121,7 +121,7 @@ class TheData(unittest.TestCase):
 
     def test_the_vendored_readme_names_every_file_the_tool_vendors(self):
         readme = (VENDOR / "README.md").read_text(encoding="utf-8")
-        for rel in list(cd.COPIES) + list(cd.STANDINS) + list(cd.GENERATED):
+        for rel in list(cd.COPIES) + list(cd.STANDINS) + list(cd.WRITTEN) + list(cd.GENERATED):
             self.assertIn(rel, readme)
 
     def test_no_secrets_pattern_matches_what_was_written(self):
@@ -279,11 +279,27 @@ class TheCheck(unittest.TestCase):
         (server / "data" / "holidays.json").write_text('{"rows": []}', encoding="utf-8")
         (server / "data" / "seasons.json").write_text('{}', encoding="utf-8")
         for rel in cd.COPIES:
-            if rel.endswith(".json"):
-                continue
             p = server / rel
             p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text("// %s\nexport const x = 1;\n" % rel, encoding="utf-8")
+            if rel.startswith("test/"):   # T-831: the shared cases a copy runs
+                p.write_text('{"cases": []}', encoding="utf-8")
+            elif not rel.endswith(".json"):
+                p.write_text("// %s\nexport const x = 1;\n" % rel, encoding="utf-8")
+        (server / "src/psyche/lean.ts").write_text(
+            'import { other } from "./elsewhere.js";\nexport type Side = "REASON" | "INSTINCT";\nexport type View = "HARMONIA" | "TECHNE";\n'
+            'export const TYPE_SIDE: Record<string, Side> = {\n  FLOW: "INSTINCT",\n};\nexport const more = 1;\n', encoding="utf-8")
+        (server / "src/psyche/dreamsigns.ts").write_text(
+            'import { LEXICON, type Sign } from "./signs.js";\nexport type DreamSign = Sign & { glyph: string };\n'
+            'export type DreamSigns = { signs: DreamSign[] };\nexport const more = LEXICON;\n', encoding="utf-8")
+        (server / "src/psyche/signs.ts").write_text(
+            'import { far } from "../far.js";\nexport type Sign = { sign: string };\nexport const LEXICON = far;\n', encoding="utf-8")
+        (server / "src/shared").mkdir(parents=True, exist_ok=True)
+        (server / "src/shared/store.ts").write_text(
+            'import Database from "better-sqlite3";\nexport class Store {\n'
+            '  logInteraction(kind: string, detail: string | null, at = new Date(), daemon: number | null = null) {\n  }\n'
+            '  interactionsSince(since: Date, daemon: number | null = null): { at: string; kind: string; detail: string | null }[] {\n    return [];\n  }\n'
+            '  getSetting(key: string): string | null {\n    return null;\n  }\n'
+            '  setSetting(key: string, value: string | null) {\n  }\n}\n', encoding="utf-8")
         (server / "src/psyche/feelings.ts").write_text(
             'import type { Interaction } from "../damagotchi/life.js";\n'
             'export const AXES = ["glad", "mad"] as const;\nexport type Axis = (typeof AXES)[number];\n'
@@ -328,7 +344,7 @@ class TheCheck(unittest.TestCase):
     def test_the_mind_core_is_copied_whole(self):
         # T-831: ONE MIND's core, every file of it, so the Tiiny feels by the same rules as the companion
         core = ["types", "curve", "nature", "pushes", "push", "settle", "restless", "read", "hand", "pack", "index"]
-        self.assertEqual([r for r in cd.COPIES if r.startswith("src/psyche/mind/")], ["src/psyche/mind/%s.ts" % n for n in core])
+        self.assertEqual([r for r in cd.COPIES if r.startswith("src/psyche/mind/") and "/lit/" not in r], ["src/psyche/mind/%s.ts" % n for n in core])
         self.run_tool("--write")
         src = self.src / "server/src/psyche/mind/index.ts"
         out = self.repo / "app/vendor/companion/src/psyche/mind/index.ts"
@@ -337,6 +353,24 @@ class TheCheck(unittest.TestCase):
         code, said = self.run_tool("--check")
         self.assertEqual(code, 1, said)
         self.assertIn("mind/index.ts", said)
+
+    def test_the_dreams_get_their_stand_ins(self):
+        # T-831 (the dreams plan, Task 9): dreams.ts's types come as stand-ins, and the store as the shape of its methods
+        code, said = self.run_tool("--write")
+        self.assertEqual(code, 0, said)
+        signs = (self.repo / "app/vendor/companion/src/psyche/dreamsigns.ts").read_text(encoding="utf-8")
+        self.assertIn('import type { Sign } from "./signs.js";', signs)
+        self.assertNotIn("LEXICON", signs)
+        store = (self.repo / "app/vendor/companion/src/shared/store.ts").read_text(encoding="utf-8")
+        self.assertIn("export type Store = {", store)
+        self.assertNotIn("better-sqlite3", store)
+
+    def test_it_refuses_a_store_that_has_lost_a_method(self):
+        src = self.src / "server/src/shared/store.ts"
+        src.write_text(src.read_text(encoding="utf-8").replace("getSetting(", "readSetting("), encoding="utf-8")
+        code, said = self.run_tool("--write")
+        self.assertEqual(code, 3)
+        self.assertIn("WRITTEN", said)
 
     def test_a_changed_copy_is_stale(self):
         self.run_tool("--write")

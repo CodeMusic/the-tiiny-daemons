@@ -52,13 +52,35 @@ COPIES = (
     # T-831: MEMORY-LIT FEELINGS, whole, and the shared cases every copy of it runs
     *("src/psyche/mind/lit/%s.ts" % n for n in ("types", "shape", "memory", "inorder", "atonce", "callosum", "index")),
     "test/mind/lit-cases.json",
+    # T-831 (the dreams plan, Task 9): the dreams, whole, and the signature a dream leaves; the Tiiny's app/src/dream is their adapter
+    "src/damagotchi/dreams.ts", "src/psyche/dreamprint.ts",
 )
 # files the copies import for a type or one function, whose own imports reach the companion's server: the tool cuts
 # the few lines needed out of the source (and fails if they are not there), rather than carry the rest
 STANDINS = {
     "src/psyche/feelings.ts": (r"^export const AXES\b.*$", r"^export type (Axis|Push|Cause|Feelings)\b.*$"),   # voices.ts: a type
     "src/game/save/reader.ts": (r"^export const shinyOf\b[\s\S]*?;[ \t]*$",),                                  # ownsong.ts: one function
-    "src/psyche/lean.ts": (r"^export type Side\b.*$", r"^export const TYPE_SIDE\b[\s\S]*?^};[ \t]*$"),               # T-831: each type's side, for memory's weights
+    "src/psyche/lean.ts": (r"^export type (Side|View)\b.*$", r"^export const TYPE_SIDE\b[\s\S]*?^};[ \t]*$"),          # T-831: each type's side, for memory's weights; dreams.ts: a type
+    "src/psyche/dreamsigns.ts": (r"^export type (DreamSign|DreamSigns)\b.*$",),                                       # dreams.ts: a type
+    "src/psyche/signs.ts": (r"^export type Sign\b.*$",),                                                               # dreamsigns' stand-in: a type
+}
+# a stand-in's own imports, for the types its cut lines name (the source imports them along with things that stay home)
+STANDIN_IMPORTS = {
+    "src/psyche/dreamsigns.ts": 'import type { Sign } from "./signs.js";',
+}
+# T-831 (the dreams plan, Task 9): a stand-in written here, not cut, for a source that is a class: only the shape of the methods the
+# copied files call (dreams.ts: the journal's settings and the interaction log), each checked to be still in the source. The Tiiny
+# calls none of the functions that take one: it keeps its dreams its own way (app/src/dream).
+WRITTEN = {
+    "src/shared/store.ts": ((r"^  getSetting\(key: string\): string \| null \{", r"^  setSetting\(key: string, value: string \| null\) \{",
+                             r"^  interactionsSince\(since: Date, daemon: number \| null = null\): \{ at: string; kind: string; detail: string \| null \}\[\] \{",
+                             r"^  logInteraction\(kind: string, detail: string \| null, at = new Date\(\), daemon: number \| null = null\) \{"),
+                            "export type Store = {\n"
+                            "  getSetting(key: string): string | null;\n"
+                            "  setSetting(key: string, value: string | null): void;\n"
+                            "  interactionsSince(since: Date, daemon?: number | null): { at: string; kind: string; detail: string | null }[];\n"
+                            "  logInteraction(kind: string, detail: string | null, at?: Date, daemon?: number | null): void;\n"
+                            "};"),
 }
 GENERATED = ("data/species.json", "data/songs.json")
 VENDOR = "app/vendor/companion"
@@ -341,7 +363,19 @@ def standin(rel: str, text: str) -> bytes:
         out += found
     head = ("// STAND-IN, written by tools/copy_daemons.py from daemons-companion's server/%s -- only the lines the copied files use,\n"
             "// so the rest of that file's imports stay in the companion. Never edit it; run the tool.\n" % rel)
+    if rel in STANDIN_IMPORTS:
+        head += STANDIN_IMPORTS[rel] + "\n"
     return (head + "\n".join(out) + "\n").encode("utf-8")
+
+
+def written(rel: str, text: str) -> bytes:
+    patterns, body = WRITTEN[rel]
+    for pattern in patterns:
+        if not re.search(pattern, text, re.M):
+            raise Refusal("the companion's %s no longer has what the written stand-in is the shape of (%s): look at it, then at WRITTEN" % (rel, pattern))
+    head = ("// STAND-IN, written by tools/copy_daemons.py for daemons-companion's server/%s -- the shape of the few methods the copied\n"
+            "// files call, checked against the source; nothing here calls them. Never edit it; run the tool.\n" % rel)
+    return (head + body + "\n").encode("utf-8")
 
 
 HARP_FIELDS = ("sample_rate", "root_midi", "loop_start", "loop_end", "attack_ms", "decay_ms", "sustain", "release_ms")
@@ -402,6 +436,11 @@ def build(source: Path, expect: int = EXPECT) -> dict:
         if not f.is_file():
             raise Refusal("the companion has no server/%s" % rel)
         out["%s/%s" % (VENDOR, rel)] = standin(rel, f.read_text(encoding="utf-8"))
+    for rel in WRITTEN:
+        f = server / rel
+        if not f.is_file():
+            raise Refusal("the companion has no server/%s" % rel)
+        out["%s/%s" % (VENDOR, rel)] = written(rel, f.read_text(encoding="utf-8"))
     sp = {k: {"name": species[k]["name"], "types": species[k]["types"], "category": species[k]["category"],
               "entry": species[k]["entry"], "said": species[k]["said"], "gender": species[k]["gender"]} for k in kept}
     out[VENDOR + "/data/species.json"] = dump_lines(sp, kept)

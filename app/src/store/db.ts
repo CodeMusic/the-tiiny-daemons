@@ -1,6 +1,7 @@
 import { openDatabaseSync } from 'expo-sqlite';
 import Storage from 'expo-sqlite/kv-store';
 
+import { Dreams } from '../dream/dreams';
 import { Minds } from '../mind/minds';
 import { Clips } from '../voice/clips';
 import { Voices } from '../voice/recipe';
@@ -26,6 +27,7 @@ const got = opened(() => {
   return {
     chats: new Chats(sql), // first: it looks whether the database is one this build knows
     minds: new Minds(sql),
+    dreams: new Dreams(sql), // T-831: each daemon's nights on this phone
     voices: new Voices(sql),
     clips: new Clips(sql, clipFiles),
   };
@@ -35,7 +37,7 @@ const got = opened(() => {
 export const trouble = 'trouble' in got ? got.trouble : null;
 
 /**
- * Every conversation, in both modes; every daemon's mind that has been moved; every daemon's voice that isn't the companion's; and what was
+ * Every conversation, in both modes; every daemon's mind that has been moved, and its dreams; every daemon's voice that isn't the companion's; and what was
  * spoken, to be heard again.
  */
-export const { chats, minds, voices, clips } = 'store' in got ? got.store : ({} as never);
+export const { chats, minds, dreams, voices, clips } = 'store' in got ? got.store : ({} as never);

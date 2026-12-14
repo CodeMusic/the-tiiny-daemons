@@ -16,6 +16,7 @@ import { hush } from '../voice/running';
 import { ModelButton, ModelMissing, ModelSheet } from './ChatSheets';
 import { Composer } from './Composer';
 import { BubblesSheet, Said, useBubble } from './DaemonBubble';
+import { DreamButton } from './Dream';
 import { FacesHere, type Faces } from './faces';
 import { SongReadying, SongSheet, useSongs } from './FullSong';
 import { Meet } from './Meet';
@@ -112,6 +113,7 @@ export function DaemonChat({ daemon, onLeave, ...props }: ChatProps & { daemon: 
           </Pressable>
           {thread !== null && <SingButton daemon={daemon} onAsk={() => { void sing(null); }} />}
           <ModelButton end {...model} onPress={pickModel} />
+          <DreamButton daemon={daemon} />
           <Pressable style={({ pressed }) => [styles.said, pressed && styles.pressed]} accessibilityRole="button" accessibilityLabel={`What ${daemon.name} said in bubbles`} hitSlop={6} onPress={() => setLooking(true)}>
             <Text style={styles.saidIcon} maxFontSizeMultiplier={1.15}>💭</Text>
           </Pressable>
