@@ -13,6 +13,7 @@ import { DaemonChat } from './DaemonChat';
 import { SettingsTab } from './Settings';
 import { Tiiny } from './Tiiny';
 import { useCommands } from './useCommands';
+import { useDreaming } from './useDreaming';
 import { useHome } from './useHome';
 import { useRetelling } from './useRetelling';
 import type { ChatProps } from './useTalk';
@@ -32,6 +33,7 @@ export function Tabs({ gateway, settings, onChange, onPairAgain }: Props) {
   const home = useHome(gateway, tab);
   const commands = useCommands(gateway, home.status, settings.experiments);
   useRetelling(gateway, settings);
+  useDreaming(gateway, settings);
   const kind = home.status?.kind ?? settings.kind;
   useEffect(() => { if (kind !== settings.kind) onChange({ kind }); }, [kind]);
 

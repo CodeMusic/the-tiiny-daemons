@@ -15,14 +15,22 @@ copies run unchanged. They carry no note of their own, because a note would coun
 - `src/psyche/mind/types.ts`, `src/psyche/mind/curve.ts`, `src/psyche/mind/nature.ts`, `src/psyche/mind/pushes.ts`, `src/psyche/mind/push.ts`,
   `src/psyche/mind/settle.ts`, `src/psyche/mind/restless.ts`, `src/psyche/mind/read.ts`, `src/psyche/mind/hand.ts`, `src/psyche/mind/pack.ts`,
   `src/psyche/mind/index.ts`: ONE MIND's core (T-831), the rules every daemon feels by; `app/src/mind/` is only its adapter
-- `src/psyche/mind/lit/types.ts`, `shape.ts`, `memory.ts`, `inorder.ts`, `atonce.ts`, `callosum.ts`, `index.ts`: MEMORY-LIT FEELINGS (T-831),
+- `src/psyche/mind/lit/types.ts`, `src/psyche/mind/lit/shape.ts`, `src/psyche/mind/lit/memory.ts`, `src/psyche/mind/lit/inorder.ts`,
+  `src/psyche/mind/lit/atonce.ts`, `src/psyche/mind/lit/callosum.ts`, `src/psyche/mind/lit/index.ts`: MEMORY-LIT FEELINGS (T-831),
   a memory kept beside each mind and read two ways; and `test/mind/lit-cases.json`, the shared cases `app/src/mind/lit.test.ts` runs on these copies
+- `src/damagotchi/dreams.ts`, `src/psyche/dreamprint.ts`: how a daemon dreams and the signature a dream leaves (T-831, the dreams plan);
+  `app/src/dream/` is only their adapter
 
 **Stand-ins**, cut by the tool from named lines of files whose other imports reach the companion's server (each says so in its first line):
 
 - `src/psyche/feelings.ts`: the `Feelings` types that `voices.ts` names
 - `src/game/save/reader.ts`: the one function, `shinyOf`, that `ownsong.ts` re-exports
-- `src/psyche/lean.ts`: each type's side, `TYPE_SIDE`, that MEMORY-LIT FEELINGS' weights read (T-831)
+- `src/psyche/lean.ts`: each type's side, `TYPE_SIDE`, that MEMORY-LIT FEELINGS' weights read (T-831), and the `Side` and `View` types `dreams.ts` names
+- `src/psyche/dreamsigns.ts`, `src/psyche/signs.ts`: the `DreamSigns` types `dreams.ts` names
+
+**Written stand-ins**, for a source that is a class: only the shape of the methods the copies call, each checked by the tool to be in the source still:
+
+- `src/shared/store.ts`: `Store`, which `dreams.ts`'s journal functions take; the Tiiny calls none of them
 
 **Trimmed data**, made by the tool from the companion's, to the 399 daemons that have words of their own and the fields the app reads:
 
