@@ -10,8 +10,8 @@
     "ios": {
       "bundleIdentifier": "com.codemusic.tiinydaemons",
       "appleTeamId": "DR37K85CJL",
-      "supportsTablet": false,
-      "buildNumber": "2",
+      "supportsTablet": true,
+      "buildNumber": "3",
       "privacyManifests": {
         "NSPrivacyTracking": false,
         "NSPrivacyTrackingDomains": [],
