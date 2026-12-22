@@ -92,20 +92,15 @@ class TheData(unittest.TestCase):
                 self.assertLess(cd.lch(scheme["bg"])[1], 0.06, r["name"])
                 self.assertLess(cd.lch(scheme["card"])[1], 0.08, r["name"])
 
-    def test_base_values_are_in_range_and_follow_the_rule(self):
+    def test_every_daemon_has_a_nature_of_its_own(self):
+        natures = set()
         for r in rows():
             p = r["base"]["p"]
             self.assertEqual(sorted(r["base"]), ["p"], r["name"])  # T-831: its mood at rest is the core's to work out
             self.assertEqual(sorted(p), sorted(TRAITS))
-            self.assertTrue(all(-6 <= v <= 6 for v in p.values()), r["name"])
-            self.assertEqual(p, cd.base_traits(r["types"]), r["name"])
-
-    def test_every_type_has_a_row_in_the_draft_table(self):
-        seen = {t for r in rows() for t in r["types"]}
-        self.assertLessEqual(seen, set(cd.TYPE_TRAITS))
-        for t, row in cd.TYPE_TRAITS.items():
-            self.assertEqual(sorted(row), sorted(TRAITS), t)
-            self.assertTrue(all(-6 <= v <= 6 for v in row.values()), t)
+            self.assertTrue(all(type(v) is int and -10 <= v <= 10 for v in p.values()), r["name"])
+            natures.add(tuple(p[t] for t in TRAITS))
+        self.assertEqual(len(natures), 399)  # DAEMONS docs/ocean.csv: no two species are the same
 
     def test_the_sprite_index_names_every_sprite_once(self):
         text = (DATA / "sprites.ts").read_text(encoding="utf-8")
@@ -213,12 +208,16 @@ class ThePalette(unittest.TestCase):
         self.assertAlmostEqual(cd.contrast("#777777", "#ffffff"), 4.48, places=2)
 
 
-class TheBaseValues(unittest.TestCase):
-    def test_the_second_type_counts_half(self):
-        a, b = cd.TYPE_TRAITS["LOGIC"], cd.TYPE_TRAITS["SWARM"]
-        want = {t: max(-6, min(6, cd.round_half_away(a[t] + 0.5 * b[t]))) for t in TRAITS}
-        self.assertEqual(cd.base_traits(["LOGIC", "SWARM"]), want)
-        self.assertEqual(cd.base_traits(["LOGIC"]), {t: a[t] for t in TRAITS})
+class TheNature(unittest.TestCase):
+    def test_it_is_the_companions_own(self):
+        n = {"O": 6, "C": -3, "E": 5, "A": 1, "N": 4}
+        self.assertEqual(cd.nature_of({"name": "ALPHA", "nature": n}), n)
+
+    def test_it_refuses_one_that_is_missing_or_not_whole(self):
+        for bad in (None, {"O": 1}, {"O": 11, "C": 0, "E": 0, "A": 0, "N": 0}, {"O": 0.5, "C": 0, "E": 0, "A": 0, "N": 0}):
+            with self.assertRaises(cd.Refusal) as e:
+                cd.nature_of({"name": "ALPHA", "nature": bad})
+            self.assertIn("ALPHA", str(e.exception))
 
 
 class TheSecretsScan(unittest.TestCase):
@@ -256,7 +255,7 @@ class TheCheck(unittest.TestCase):
         for i, (name, types, rgb) in enumerate([("ALPHA", ["FLOW"], (200, 40, 40)), ("BETA GAMMA", ["LOGIC", "SWARM"], (40, 160, 70)),
                                                 ("DELTA", ["FROZEN"], (60, 80, 200))], start=1):
             species[str(i)] = {"name": name, "types": types, "category": "TEST", "entry": {"CONTENT": "Line one.\nLine two.", "CONTEXT": "Other."},
-                               "gender": 255, "said": "I am %s." % name.lower(), "art": {"front": None, "back": None}}
+                               "gender": 255, "said": "I am %s." % name.lower(), "nature": {"O": i, "C": -i, "E": 0, "A": 2, "N": 0}, "art": {"front": None, "back": None}}
             im = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
             for x in range(8, 56):
                 for y in range(8, 56):
@@ -278,6 +277,7 @@ class TheCheck(unittest.TestCase):
         (server / "data" / "week.json").write_text('{"days": []}', encoding="utf-8")
         (server / "data" / "holidays.json").write_text('{"rows": []}', encoding="utf-8")
         (server / "data" / "seasons.json").write_text('{}', encoding="utf-8")
+        (server / "data" / "nature_words.json").write_text('{"from": 3}', encoding="utf-8")
         for rel in cd.COPIES:
             p = server / rel
             p.parent.mkdir(parents=True, exist_ok=True)
@@ -325,7 +325,7 @@ class TheCheck(unittest.TestCase):
         self.assertEqual(code, 0, said)
         d = json.loads((self.repo / "app/data/daemons.json").read_text(encoding="utf-8"))
         self.assertEqual([r["name"] for r in d], ["ALPHA", "BETA GAMMA", "DELTA"])
-        self.assertEqual(d[1]["base"], {"p": cd.base_traits(["LOGIC", "SWARM"])})  # T-831: no moods at rest
+        self.assertEqual(d[1]["base"], {"p": {"O": 2, "C": -2, "E": 0, "A": 2, "N": 0}})  # T-831: no moods at rest
         self.assertTrue((self.repo / "app/data/sprites/2.png").exists())
 
     def test_the_harp_comes_with_how_it_is_played(self):
@@ -343,7 +343,7 @@ class TheCheck(unittest.TestCase):
 
     def test_the_mind_core_is_copied_whole(self):
         # T-831: ONE MIND's core, every file of it, so the Tiiny feels by the same rules as the companion
-        core = ["types", "curve", "nature", "pushes", "push", "settle", "restless", "read", "hand", "pack", "index"]
+        core = ["types", "curve", "nature", "pushes", "push", "settle", "restless", "read", "hand", "pack", "words", "index"]
         self.assertEqual([r for r in cd.COPIES if r.startswith("src/psyche/mind/") and "/lit/" not in r], ["src/psyche/mind/%s.ts" % n for n in core])
         self.run_tool("--write")
         src = self.src / "server/src/psyche/mind/index.ts"
@@ -439,7 +439,7 @@ class TheCheck(unittest.TestCase):
 
     def test_a_new_number_is_no_trouble(self):
         self.run_tool("--write")
-        self.edit_species(lambda species: species["5"].update(said="I am new."))
+        self.edit_species(lambda species: species["5"].update(said="I am new.", nature=dict.fromkeys(TRAITS, 0)))
         (self.src / "server/data/art/nowords.png").write_bytes((self.src / "server/data/art/delta.png").read_bytes())
         code, said = self.run_tool("--write", expect=4)
         self.assertEqual(code, 0, said)

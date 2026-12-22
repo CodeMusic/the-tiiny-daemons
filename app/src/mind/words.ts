@@ -1,16 +1,7 @@
 // The words for a mind, for a model to read. Every phrase here is DRAFT until it is read aloud and approved.
 // T-831: it reads the core's State (mindRead), so the words follow the same mind every platform has.
-import { AXES, TRAITS } from './core';
+import { AXES, natureSaid } from './core';
 import type { Axis, State, Trait } from './types';
-
-/** [low end, high end] of each trait, plain words (the spec's table). */
-const TRAIT_WORDS: Record<Trait, [string, string]> = {
-  O: ['conventional, keeping to what it knows', 'curious and imaginative'],
-  C: ['loose and impulsive', 'careful and dependable'],
-  E: ['quiet and inward', 'outgoing and talkative'],
-  A: ['blunt and critical', 'warm and trusting'],
-  N: ['steady', 'easily upset and prone to worry'],
-};
 
 /** [low end, high end] of each mood. */
 const MOOD_WORDS: Record<Axis, [string, string]> = {
@@ -52,14 +43,11 @@ const degree = (n: number): string | null => (n < 2 ? null : n < 5 ? 'a little' 
 
 const list = (parts: string[]): string => (parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`);
 
-/** The traits that stand out (4 or more either way), the strongest first, in the plain words of their end. */
+/** The traits that stand out, the strongest first, in the words every platform uses (the core's natureSaid). */
 export function personalityWords(p: Record<Trait, number>): string {
-  const stands = TRAITS
-    .map((t) => ({ t, v: Math.round(typeof p?.[t] === 'number' && !Number.isNaN(p[t]) ? Math.min(10, Math.max(-10, p[t])) : 0) }))
-    .filter((x) => Math.abs(x.v) >= 4)
-    .sort((a, b) => Math.abs(b.v) - Math.abs(a.v));
+  const stands = natureSaid(p).sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
   if (stands.length === 0) return 'no one trait stands out; it is middling all through';
-  return stands.map(({ t, v }) => `${Math.abs(v) >= 7 ? 'very' : 'rather'} ${TRAIT_WORDS[t][v > 0 ? 1 : 0]}`).join('; ');
+  return stands.map(({ very, phrase }) => `${very ? 'very' : 'rather'} ${phrase}`).join('; ');
 }
 
 type Off = { axis: Axis, dev: number, r: number };
