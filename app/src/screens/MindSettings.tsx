@@ -3,7 +3,7 @@ import { useMemo, useSyncExternalStore } from 'react';
 import { Alert, ScrollView, StyleSheet } from 'react-native';
 
 import { daemonOf, type Daemon } from '../daemons/catalog';
-import { AXES, TRAITS, type Change } from '../mind/core';
+import { AXES, NATURE_WORDS, TRAITS, type Change } from '../mind/core';
 import type { Axis, Nature, TiinyConfig, Trait } from '../mind/types';
 import { feeling } from '../mind/words';
 import { minds } from '../store/db';
@@ -12,13 +12,9 @@ import { confirm, Line, Section, SwitchLine } from './parts';
 import { Sheet } from './Sheet';
 import { Slider } from './Slider';
 
-const TRAIT: Record<Trait, [string, string, string]> = {
-  O: ['Openness', 'keeps to what it knows', 'curious'],
-  C: ['Conscientiousness', 'impulsive', 'careful'],
-  E: ['Extraversion', 'quiet, inward', 'outgoing'],
-  A: ['Agreeableness', 'blunt', 'warm, trusting'],
-  N: ['Neuroticism', 'steady', 'easily upset'],
-};
+const TRAIT: Record<Trait, string> = { O: 'Openness', C: 'Conscientiousness', E: 'Extraversion', A: 'Agreeableness', N: 'Neuroticism' };
+/** A slider's ends, in the words every platform uses. */
+const ends = (t: Trait): [string, string] => [NATURE_WORDS[t].low.word, NATURE_WORDS[t].high.word];
 const MOOD: Record<Axis, [string, string, string]> = {
   glad: ['Glad', 'joyless', 'delighted'],
   mad: ['Mad', 'at peace with you', 'furious'],
@@ -68,10 +64,10 @@ function One({ daemon, cfg }: { daemon: Daemon, cfg: TiinyConfig }) {
         {AXES.map((a) => <Slider key={a} name={MOOD[a][0]} ends={[MOOD[a][1], MOOD[a][2]]} from={-10} to={10} value={state.mood[a]} onChange={(v) => set({ m: { [a]: v } })} />)}
       </Section>
       <Section title="Its personality now">
-        {TRAITS.map((t, i) => <Slider key={t} first={!i} name={TRAIT[t][0]} ends={[TRAIT[t][1], TRAIT[t][2]]} from={-10} to={10} value={state.nature[t]} onChange={(v) => set({ p: { [t]: v } })} />)}
+        {TRAITS.map((t, i) => <Slider key={t} first={!i} name={TRAIT[t]} ends={ends(t)} from={-10} to={10} value={state.nature[t]} onChange={(v) => set({ p: { [t]: v } })} />)}
       </Section>
       <Section title="Its nature" note="How far its personality can change from. Its mood at rest comes from it.">
-        {TRAITS.map((t, i) => <Slider key={t} first={!i} name={TRAIT[t][0]} ends={[TRAIT[t][1], TRAIT[t][2]]} from={-10} to={10} value={nature[t]} onChange={(v) => setNature({ [t]: v })} />)}
+        {TRAITS.map((t, i) => <Slider key={t} first={!i} name={TRAIT[t]} ends={ends(t)} from={-10} to={10} value={nature[t]} onChange={(v) => setNature({ [t]: v })} />)}
       </Section>
       {/* T-831 (the user, 2026-12-13): its mood at rest is worked out from its nature, so it is shown, not set. DRAFT */}
       <Section title="Its mood at rest, from its nature">

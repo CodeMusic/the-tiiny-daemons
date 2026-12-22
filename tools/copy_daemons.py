@@ -17,7 +17,7 @@ Exit codes:  0 the copies are current (or were just written)
 Imports beyond the standard library: Pillow (to read the 64x64 sprites). Python 3.9+. No network.
 
 What it writes (nothing is ever edited by hand; --check regenerates all of it and compares):
-  app/data/daemons.json         one row each: id, name, types, category, entry, said, sprite, palette{light,dark}, base{p} (T-831: its mood at rest is the core's to work out)
+  app/data/daemons.json         one row each: id, name, types, category, entry, said, sprite, palette{light,dark}, base{p} (T-831: its species' nature; its mood at rest is the core's to work out)
   app/data/sprites/<id>.png     the sprites, byte for byte; app/data/sprites.ts names them (React Native needs static requires)
   app/data/harp.ts              the harp that plays their songs, one note of it
   app/vendor/companion/         the companion's own files, copied byte for byte (COPIES); two STAND-INS cut from named
@@ -48,7 +48,8 @@ COPIES = (
     "src/machine/say.ts", "src/damagotchi/ownsong.ts", "src/damagotchi/singabout.ts", "src/shared/songmix.ts", "src/psyche/songstyle.ts", "src/game/save/growth.ts", "data/week.json",
     "src/damagotchi/bubbles.ts", "src/psyche/holidays.ts", "src/psyche/seasons.ts", "data/holidays.json", "data/seasons.json",
     # T-831: ONE MIND's core, whole; the Tiiny's app/src/mind is only its adapter
-    *("src/psyche/mind/%s.ts" % n for n in ("types", "curve", "nature", "pushes", "push", "settle", "restless", "read", "hand", "pack", "index")),
+    *("src/psyche/mind/%s.ts" % n for n in ("types", "curve", "nature", "pushes", "push", "settle", "restless", "read", "hand", "pack", "words", "index")),
+    "data/nature_words.json",   # a nature in words, the one table every platform reads (words.ts)
     # T-831: MEMORY-LIT FEELINGS, whole, and the shared cases every copy of it runs
     *("src/psyche/mind/lit/%s.ts" % n for n in ("types", "shape", "memory", "inorder", "atonce", "callosum", "index")),
     "test/mind/lit-cases.json",
@@ -86,46 +87,16 @@ GENERATED = ("data/species.json", "data/songs.json")
 VENDOR = "app/vendor/companion"
 EXPECT = 399
 
-# ---- base traits ----------------------------------------------------------------------------------------------------
-# DRAFT (T-821's export replaces it): five traits each -6..6, by type, from what the bible says each type is (vision.md, the
-# type clauses). The second type counts half. Written here, in one table, so it is easy to change.
-TYPE_TRAITS = {
-    #                         O   C   E   A   N
-    "CONTENT":  {"O": -2, "C": 3, "E": 0, "A": 2, "N": -2},    # the thing itself, nothing read into it: plain, literal, steady
-    "CONTEXT":  {"O": 4, "C": 0, "E": 1, "A": 1, "N": 1},      # the frame a thing is read in: sees meaning everywhere
-    "EMERGENT": {"O": 5, "C": -3, "E": 2, "A": 0, "N": 1},     # nobody designed it and nobody can account for it
-    "ENTROPY":  {"O": 2, "C": -5, "E": 3, "A": -1, "N": 3},    # noise and heat: loose, restless, easily upset
-    "FLOW":     {"O": 1, "C": -2, "E": 2, "A": 3, "N": -2},    # everything running downhill: easygoing, warm
-    "LOGIC":    {"O": 0, "C": 6, "E": -2, "A": -2, "N": -3},   # rules step by step: careful, a little cool, steady
-    "LATENT":   {"O": 2, "C": 0, "E": -5, "A": 1, "N": 1},     # below the surface, unobserved: inward
-    "FROZEN":   {"O": -5, "C": 2, "E": -3, "A": 0, "N": 2},    # locked to what it already saw: keeps to what it knows
-    "STRATUM":  {"O": -2, "C": 4, "E": -2, "A": 2, "N": -4},   # the physical layer under everything: dependable, unshaken
-    "GROWTH":   {"O": 4, "C": 2, "E": 2, "A": 3, "N": 2},      # fitting to whatever it is fed: eager, trusting, a little anxious
-    "CORRUPT":  {"O": 2, "C": -4, "E": 1, "A": -4, "N": 4},    # tampered data: unreliable, sharp, on edge
-    "SIGNAL":   {"O": 1, "C": -1, "E": 4, "A": 0, "N": 3},     # raw current before it is read: loud, jumpy
-    "SWARM":    {"O": 0, "C": 1, "E": 5, "A": 3, "N": 1},      # many small agents: outgoing, together
-    "LEGACY":   {"O": -4, "C": 4, "E": -1, "A": 3, "N": -1},   # old hardware still running: faithful, set in its ways, courteous
-    "VECTOR":   {"O": 2, "C": 3, "E": 3, "A": -1, "N": -1},    # a direction in a space of meanings: purposeful, forward
-    "HARDENED": {"O": -3, "C": 4, "E": -3, "A": -3, "N": -1},  # chosen to resist, gave up everything else: guarded, firm
-    "OPAQUE":   {"O": 0, "C": 1, "E": -5, "A": -2, "N": 2},    # a box you cannot see inside: private, gives little away
-    "ORACLE":   {"O": 5, "C": 0, "E": -2, "A": 0, "N": 0},     # (no daemon has it yet; the type exists)
-}
+# ---- nature ---------------------------------------------------------------------------------------------------------
 TRAITS = ("O", "C", "E", "A", "N")
-MOOD_AXES = ("glad", "mad", "sad", "afraid", "companionship", "belonging", "engagement", "excitement")
 
 
-def round_half_away(x: float) -> int:
-    return int(math.floor(abs(x) + 0.5)) * (1 if x >= 0 else -1)
-
-
-def base_traits(types) -> dict:
-    out = {}
-    for t in TRAITS:
-        v = 0.0
-        for i, ty in enumerate(types[:2]):
-            v += TYPE_TRAITS[ty][t] * (1 if i == 0 else 0.5)
-        out[t] = max(-6, min(6, round_half_away(v)))
-    return out
+def nature_of(row) -> dict:
+    """T-831: its species' five traits, each -10..10, as the companion has them (DAEMONS docs/ocean.csv): the same on every platform"""
+    n = row.get("nature")
+    if not isinstance(n, dict) or set(n) != set(TRAITS) or not all(type(v) is int and -10 <= v <= 10 for v in n.values()):
+        raise Refusal("%s has no nature of five whole numbers, -10 to 10, in the companion's species.json" % row["name"])
+    return {t: n[t] for t in TRAITS}
 
 
 # ---- colour ---------------------------------------------------------------------------------------------------------
@@ -411,10 +382,7 @@ def build(source: Path, expect: int = EXPECT) -> dict:
         forms = songs["songs"].get(k) or []
         if not forms or any(not (songs["parts"].get(f) or {}).get("notes") for f in forms):
             raise Refusal("%s (#%s) has no song" % (v["name"], k))
-        unknown = [t for t in v["types"] if t not in TYPE_TRAITS]
-        if unknown:
-            raise Refusal("%s has a type with no row in TYPE_TRAITS: %s" % (v["name"], ", ".join(unknown)))
-        p = base_traits(v["types"])
+        p = nature_of(v)
         out["app/data/sprites/%s.png" % k] = art.read_bytes()
         rows.append({"id": int(k), "name": v["name"], "types": v["types"], "category": v["category"],
                      "entry": " ".join(v["entry"]["CONTENT"].split()), "said": v["said"], "sprite": "sprites/%s.png" % k,

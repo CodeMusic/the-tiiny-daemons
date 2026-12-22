@@ -100,6 +100,7 @@ describe('a dream', () => {
   });
 
   it('wakes it a little glad from a bright vivid night, and eases the thought it is stuck on', async () => {
+    minds.setNature(a, cfg, { N: 4 }); // a worrier, whatever its species: its thought lasts two rounds
     for (let i = 0; i < 3; i++) minds.change(a, cfg, (m, t) => mindPush(m, { kind: 'test', at: t, shifts: { sad: 3 }, why: 'left alone' }, t, cfg));
     const before = minds.load(a, cfg);
     expect(before.thought?.rounds).toBeGreaterThan(1);

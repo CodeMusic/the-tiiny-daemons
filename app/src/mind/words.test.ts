@@ -22,10 +22,10 @@ const push = (m: Mind, shifts: Partial<Record<Axis, number>>, why: string, resol
 describe('personalityWords', () => {
   const ENDS: [Trait, number, string][] = [
     ['O', -10, 'keeping to what it knows'], ['O', 10, 'curious and imaginative'],
-    ['C', -10, 'loose and impulsive'], ['C', 10, 'careful and dependable'],
+    ['C', -10, 'impulsive and loose'], ['C', 10, 'careful and dependable'],
     ['E', -10, 'quiet and inward'], ['E', 10, 'outgoing and talkative'],
     ['A', -10, 'blunt and critical'], ['A', 10, 'warm and trusting'],
-    ['N', -10, 'steady'], ['N', 10, 'easily upset and prone to worry'],
+    ['N', -10, 'steady'], ['N', 10, 'prone to worry and easily upset'],
   ];
   for (const [t, v, words] of ENDS) {
     it(`${t} ${v} says ${words}`, () => {
@@ -36,7 +36,8 @@ describe('personalityWords', () => {
   }
   it('names only the traits that stand out, and says how much', () => {
     expect(personalityWords(P({ E: -5 }))).toBe('rather quiet and inward');
-    expect(personalityWords(P({ E: -3.4, A: 3 }))).toBe('no one trait stands out; it is middling all through');
+    expect(personalityWords(P({ E: -2.9, A: 2 }))).toBe('no one trait stands out; it is middling all through');
+    expect(personalityWords(P({ A: 3 }))).toBe('rather warm and trusting'); // from 3, as on every platform
     expect(personalityWords(P({ E: 7 }))).toBe('very outgoing and talkative');
     const s = personalityWords(P({ O: 5, N: -9, C: 1 }));
     expect(s.indexOf('steady')).toBeLessThan(s.indexOf('curious')); // the stronger first
