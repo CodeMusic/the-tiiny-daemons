@@ -28,13 +28,13 @@ describe('who a daemon is', () => {
 
   it('short, is in the same order', () => {
     const sad = setValues(newMind(frost.base.p, now), { m: { sad: 6, glad: -3 } }, now, settings().mind);
-    inOrder(short(frost, settings(), sad), ['PERMAFROST', frost.said, personalityWords(frost.base.p), 'quite sad', 'Talk as PERMAFROST', 'Sam', 'I keep bees.', 'Answer in Welsh.']);
+    inOrder(short(frost, settings(), sad), ['PERMAFROST', frost.said, personalityWords(frost.base.p), 'Your mood now: sad.', 'Talk as PERMAFROST', 'Sam', 'I keep bees.', 'Answer in Welsh.']);
   });
 
   it('short, names the strongest mood and no other', () => {
     const { mind: cfg } = settings();
     const mind = setValues(newMind(frost.base.p, now), { m: { glad: -9, sad: 4 } }, now, cfg);
-    expect(short(frost, settings(), mind)).toContain('extremely joyless');
+    expect(short(frost, settings(), mind)).toContain('very joyless');
     expect(short(frost, settings(), mind)).not.toContain('a little sad');
   });
 
@@ -67,7 +67,7 @@ describe('who a daemon is', () => {
     const { mind: cfg } = settings();
     const sad = setValues(newMind(frost.base.p, now), { m: { sad: 9 } }, now, cfg);
     const later = (short: boolean) => systemFor(frost, sad, settings(), { short, now: now + 5 * 3_600_000 });
-    expect(full(frost, settings(), sad)).toContain('extremely sad');
+    expect(full(frost, settings(), sad)).toContain('very sad');
     expect(later(false)).not.toContain('sad');
     expect(later(true)).not.toContain('sad');
   });
@@ -77,22 +77,22 @@ describe('who a daemon is', () => {
     const at = (m: object) => full(frost, settings(), setValues(newMind(frost.base.p, now), { m }, now, cfg));
     const b = mindRead(newMind(frost.base.p, now), now, cfg).base; // T-831: its mood at rest, from its nature
     const asked = (text: string) => text.split('Asked how you feel')[1];
-    expect(asked(at({ sad: b.sad + 6 }))).toContain('quite sad');
-    expect(asked(at({ sad: b.sad + 6, companionship: b.companionship - 5 }))).toContain('quite homesick');
-    expect(asked(at({ glad: b.glad + 3, afraid: b.afraid + 3 }))).toMatch(/one feeling.*a little glad and a little afraid/s);
+    expect(asked(at({ sad: b.sad + 6 }))).toMatch(/you feel sad\./);
+    expect(asked(at({ sad: b.sad + 6, companionship: b.companionship - 5 }))).toMatch(/homesick\./);
+    expect(asked(at({ glad: b.glad + 3, afraid: b.afraid + 3 }))).toMatch(/one feeling.*a little (glad and a little afraid|afraid and a little glad)/s);
     expect(asked(full())).toContain('at ease');
     expect(full()).not.toContain('itself'); // it would be said back as it is
-    expect(asked(at({ companionship: b.companionship + 6 }))).toContain('close to the person');
+    expect(asked(at({ companionship: b.companionship + 6 }))).toMatch(/you feel close\./);
   });
 
   it('short, does too, and names the feeling several moods make', () => {
     const mind = setValues(newMind(frost.base.p, now), { m: { sad: rest().sad + 6, companionship: rest().companionship - 5 } }, now, settings().mind);
-    expect(short(frost, settings(), mind)).toContain('quite homesick');
+    expect(short(frost, settings(), mind)).toMatch(/homesick\./);
     expect(short()).toMatch(/at ease.*Asked how you feel/s);
   });
 
   it('short, "you" is always the daemon, and never the person', () => {
-    for (const [m, words] of [[{ mad: -10 }, 'at peace with the person'], [{ companionship: 10 }, 'close to the person']] as const) {
+    for (const [m, words] of [[{ mad: -10 }, 'very at peace'], [{ companionship: 10 }, 'very close']] as const) {
       const text = short(frost, settings(), setValues(newMind(frost.base.p, now), { m }, now, settings().mind));
       expect(text).toContain(words);
       expect(text).not.toMatch(/(with|to) you\b/);

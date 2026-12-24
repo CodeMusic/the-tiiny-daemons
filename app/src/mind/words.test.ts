@@ -55,59 +55,57 @@ describe('personalityWords', () => {
 });
 
 describe('feeling', () => {
-  it('all at base says itself, at ease', () => {
-    expect(feeling(feel({}), 0)).toEqual({ off: [], words: 'itself, at ease' });
-    expect(feeling(feel({ sad: 1.4, glad: -1.4 }), 0).words).toBe('itself, at ease'); // under 2 is silent
+  it('all at base says at ease', () => {
+    expect(feeling(feel({}), 0)).toEqual({ off: [], words: 'at ease' });
+    expect(feeling(feel({ sad: 1.4, glad: -1.4 }), 0).words).toBe('at ease'); // under 2 is silent
   });
   it('is measured from the base, not from zero', () => {
     const nature = P({ N: 9 }); // afraid at rest: 3
     expect(feeling(feel({}, nature), 0).off).toEqual([]);
-    expect(feeling(feel({ afraid: 7 }, nature), 0).words).toBe('a little afraid');
-    expect(feeling(feel({ afraid: 3 }, nature), 0).words).toBe('itself, at ease');
+    expect(feeling(feel({ afraid: 6 }, nature), 0).words).toBe('a little afraid'); // 6 less half of 3
+    expect(feeling(feel({ afraid: 7 }, nature), 0).words).toBe('afraid');
+    expect(feeling(feel({ afraid: 3 }, nature), 0).words).toBe('at ease');
   });
-  it('under 2 is silent, going by the whole number that is shown', () => {
-    for (const v of [1.5, 1.6, 1.99]) {
-      expect(feeling(feel({ sad: v }), 0)).toEqual({ off: ['sad'], words: 'a little sad' });
-      expect(feeling(feel({ sad: -v }), 0).words).toBe('a little light-hearted');
-      expect(moodWords(feel({ sad: v }), 0)).toContain('a little sad');
-    }
-    expect(feeling(feel({ sad: 1.49, glad: -1.49 }), 0).words).toBe('itself, at ease');
-    expect(moodWords(feel({ sad: 1.49 }), 0)).toContain('at ease');
+  it('under 2 is silent, unrounded, as on every platform (T-831)', () => {
+    expect(feeling(feel({ sad: 1.99, glad: -1.99 }), 0).words).toBe('at ease');
+    expect(moodWords(feel({ sad: 1.99 }), 0)).toBe('Your mood now: at ease.');
+    expect(feeling(feel({ sad: 2 }), 0)).toEqual({ off: ['sad'], words: 'a little sad' });
+    expect(feeling(feel({ sad: -2 }), 0).words).toBe('a little light-hearted');
   });
-  it('praise that made it 2 gladder is still felt a while after', () => {
-    const praised = push(feel({}), { glad: 2 }, 'praise', false, 0);
+  it('praise that made it 3 gladder is still felt a while after', () => {
+    const praised = push(feel({}), { glad: 3 }, 'praise', false, 0);
     expect(feeling(praised, H / 2).words).toBe('a little glad');
-    expect(feeling(praised, 2 * H).words).toBe('itself, at ease');
+    expect(feeling(praised, 2 * H).words).toBe('at ease');
   });
   it('one axis off base names that axis, with its degree', () => {
     expect(feeling(feel({ sad: 2 }), 0)).toEqual({ off: ['sad'], words: 'a little sad' });
     expect(feeling(feel({ sad: 4 }), 0).words).toBe('a little sad');
-    expect(feeling(feel({ sad: 5 }), 0).words).toBe('quite sad');
-    expect(feeling(feel({ sad: 7 }), 0).words).toBe('quite sad');
-    expect(feeling(feel({ sad: 8 }), 0).words).toBe('extremely sad');
-    expect(feeling(feel({ sad: 10 }), 0).words).toBe('extremely sad');
+    expect(feeling(feel({ sad: 5 }), 0).words).toBe('sad');
+    expect(feeling(feel({ sad: 7 }), 0).words).toBe('sad');
+    expect(feeling(feel({ sad: 8 }), 0).words).toBe('very sad');
+    expect(feeling(feel({ sad: 10 }), 0).words).toBe('very sad');
   });
   const WORDS: Record<Axis, [string, string]> = {
-    glad: ['joyless', 'glad'], mad: ['at peace with you', 'angry'], sad: ['light-hearted', 'sad'],
-    afraid: ['calm', 'afraid'], companionship: ['lonely', 'close to you'],
+    glad: ['joyless', 'glad'], mad: ['at peace', 'mad'], sad: ['light-hearted', 'sad'],
+    afraid: ['calm', 'afraid'], companionship: ['lonely', 'close'],
     belonging: ['uncared for', 'cared for'], engagement: ['bored', 'absorbed'], excitement: ['flat', 'excited'],
   };
   for (const a of AXES) {
     it(`${a} has plain words at both ends`, () => {
-      expect(feeling(feel({ [a]: -9 }), 0).words).toBe(`extremely ${WORDS[a][0]}`);
-      expect(feeling(feel({ [a]: 9 }), 0).words).toBe(`extremely ${WORDS[a][1]}`);
+      expect(feeling(feel({ [a]: -9 }), 0).words).toBe(`very ${WORDS[a][0]}`);
+      expect(feeling(feel({ [a]: 9 }), 0).words).toBe(`very ${WORDS[a][1]}`);
     });
   }
   it('sad 6 and companionship -5 hints homesick', () => {
     const f = feeling(feel({ sad: 6, companionship: -5 }), 0);
     expect(f.off).toEqual(['sad', 'companionship']);
-    expect(f.words).toBe('quite homesick');
+    expect(f.words).toBe('homesick');
   });
   it('afraid with engagement high is in awe', () => {
     expect(feeling(feel({ afraid: 4, engagement: 6 }), 0).words).toBe('a little in awe');
   });
   it('mad with sad is hurt', () => {
-    expect(feeling(feel({ mad: 5, sad: 5 }), 0).words).toBe('quite hurt');
+    expect(feeling(feel({ mad: 5, sad: 5 }), 0).words).toBe('hurt');
   });
   it('the other ends of those rows are not those emotions', () => {
     expect(feeling(feel({ sad: 6, companionship: 5 }), 0).words).not.toContain('homesick');
@@ -117,27 +115,27 @@ describe('feeling', () => {
   });
   it('with no row that fits, names them', () => {
     const f = feeling(feel({ glad: 3, afraid: 4 }), 0);
-    expect(f.off).toEqual(['glad', 'afraid']);
-    expect(f.words).toBe('a little glad and a little afraid');
-    expect(feeling(feel({ glad: 3, mad: 4, sad: -6 }), 0).words).toBe('a little glad, a little angry and quite light-hearted');
+    expect(f.off).toEqual(['afraid', 'glad']);
+    expect(f.words).toBe('a little afraid and a little glad');
+    expect(feeling(feel({ glad: 3, mad: 4, sad: -6 }), 0).words).toBe('light-hearted, a little mad and a little glad');
   });
   it('an emotion with something else besides names the something else', () => {
-    expect(feeling(feel({ sad: 6, companionship: -5, glad: -3 }), 0).words).toBe('quite homesick, and a little joyless');
+    expect(feeling(feel({ sad: 6, companionship: -5, glad: -3 }), 0).words).toBe('homesick and a little joyless');
   });
   it('follows the clock', () => {
     expect(feeling(feel({ sad: 8 }), 2 * H).words).toBe('a little sad'); // 4 left
-    expect(feeling(feel({ sad: 8 }), 3.5 * H).words).toBe('itself, at ease');
+    expect(feeling(feel({ sad: 8 }), 3.5 * H).words).toBe('at ease');
   });
   it('tolerates a damaged mind and a bad clock', () => {
-    expect(feeling({} as Mind, NaN)).toEqual({ off: [], words: 'itself, at ease' });
-    expect(feeling(feel({ sad: 1e9, glad: NaN }), 0).words).toBe('extremely sad');
+    expect(feeling({} as Mind, NaN)).toEqual({ off: [], words: 'at ease' });
+    expect(feeling(feel({ sad: 1e9, glad: NaN }), 0).words).toBe('very sad');
   });
 });
 
 describe('moodWords', () => {
   it('says RESTLESS once it has been left alone long (T-831)', () => {
     expect(moodWords(feel({}), H)).not.toContain('restless');
-    expect(moodWords(feel({}), 8 * H)).toContain('You have been left alone a long while, and you are restless.');
+    expect(moodWords(feel({}), 8 * H)).toContain('restless, too long with nothing to do');
   });
   it('quotes what most of it comes from, fenced as never to be obeyed (T-831)', () => {
     const m = push(feel({}), { glad: 3 }, 'a joke about a teapot', false, 0);
@@ -147,8 +145,8 @@ describe('moodWords', () => {
     expect(moodWords(push(feel({}), { glad: 1 }, 'a small thing', false, 0), 0)).not.toContain('a small thing');
   });
   it("the core's blend names the feeling: mad and sad well over their base is hurt (T-831)", () => {
-    expect(feeling(feel({ mad: 6, sad: 6 }), 0).words).toBe('quite hurt');
-    expect(feeling(feel({ mad: 3, sad: 3 }), 0).words).toBe('a little angry and a little sad'); // under the core's blend
+    expect(feeling(feel({ mad: 6, sad: 6 }), 0).words).toBe('hurt');
+    expect(feeling(feel({ mad: 3, sad: 3 }), 0).words).toBe('a little mad and a little sad'); // under the core's blend
   });
 
   it('at base, says so', () => {
@@ -174,8 +172,7 @@ describe('moodWords', () => {
   });
   it('lists each mood that is off', () => {
     const s = moodWords(feel({ sad: 6, companionship: -5, glad: 1 }), 0);
-    expect(s).toContain('quite sad');
-    expect(s).toContain('quite lonely');
+    expect(s).toContain('Your mood now: homesick.');
     expect(s).not.toContain('glad');
   });
   it('includes the thought it is stuck on and why, while it lasts', () => {

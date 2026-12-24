@@ -278,6 +278,7 @@ class TheCheck(unittest.TestCase):
         (server / "data" / "holidays.json").write_text('{"rows": []}', encoding="utf-8")
         (server / "data" / "seasons.json").write_text('{}', encoding="utf-8")
         (server / "data" / "nature_words.json").write_text('{"from": 3}', encoding="utf-8")
+        (server / "data" / "mood_words.json").write_text('{"from": 2}', encoding="utf-8")
         for rel in cd.COPIES:
             p = server / rel
             p.parent.mkdir(parents=True, exist_ok=True)

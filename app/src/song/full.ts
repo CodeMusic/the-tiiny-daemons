@@ -7,9 +7,9 @@ import { musicWords } from '../../vendor/companion/src/psyche/sing';
 import { SONG_COMMAND } from '../commands/run';
 import { fits } from '../commands/match';
 import type { Daemon } from '../daemons/catalog';
-import { mindRead } from '../mind/core';
+import { AT_EASE, mindRead } from '../mind/core';
 import type { Mind, MindConfig } from '../mind/types';
-import { oneFeeling, moodWords, personalityWords, toDaemon } from '../mind/words';
+import { oneFeeling, moodWords, personalityWords } from '../mind/words';
 import { askOnce, type AskMind } from '../minds/ask';
 import type { Job, SongRequest } from '../net/gateway';
 import type { NewSong } from '../store/chats';
@@ -140,7 +140,7 @@ function who({ name, types }: Daemon, mind: Mind, cfg: MindConfig): { system: st
   const is = `You are ${name}, a ${types.join('/')} daemon: a small creature who sings. Your personality: ${personalityWords(state.nature)}.`;
   return {
     system: `${is} ${moodWords(state)} Let these colour the song without being named in it. ${ANSWER}`,
-    shortSystem: `${is} Your mood now: ${toDaemon(oneFeeling(state)) || 'at ease'}. ${ANSWER}`,
+    shortSystem: `${is} Your mood now: ${oneFeeling(state)}. ${ANSWER}`,
   };
 }
 
@@ -172,7 +172,8 @@ const firstLine = (lyrics: string): string => cut((linesOf(lyrics)[0] ?? '').rep
 
 function styleOf(daemon: Daemon, mind: Mind, cfg: MindConfig): string {
   const song = ownSong(daemon);
-  return ['a gentle song with a harp', song && `${song.key}, ${song.bpm} beats a minute`, toDaemon(oneFeeling(mindRead(mind, Date.now(), cfg)))].filter(Boolean).join(', ');
+  const feels = oneFeeling(mindRead(mind, Date.now(), cfg));
+  return ['a gentle song with a harp', song && `${song.key}, ${song.bpm} beats a minute`, feels !== AT_EASE && feels].filter(Boolean).join(', ');
 }
 
 // DRAFT, all of them.

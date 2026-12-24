@@ -135,7 +135,7 @@ describe('asking for it', () => {
     const low = push(setValues(mind, { p: { N: 10 }, m: { sad: 9 } }, now, DEFAULT_MIND), { sad: 1 }, 'Sam left', false, now, DEFAULT_MIND);
     expect((await asked()).system).not.toContain('Sam left');
     const { system } = await asked(low);
-    expect(system).toContain('extremely sad');
+    expect(system).toContain('very sad');
     expect(system).toContain('"Sam left"');
   });
 
