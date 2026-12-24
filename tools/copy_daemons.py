@@ -49,7 +49,7 @@ COPIES = (
     "src/damagotchi/bubbles.ts", "src/psyche/holidays.ts", "src/psyche/seasons.ts", "data/holidays.json", "data/seasons.json",
     # T-831: ONE MIND's core, whole; the Tiiny's app/src/mind is only its adapter
     *("src/psyche/mind/%s.ts" % n for n in ("types", "curve", "nature", "pushes", "push", "settle", "restless", "read", "hand", "pack", "words", "index")),
-    "data/nature_words.json",   # a nature in words, the one table every platform reads (words.ts)
+    "data/nature_words.json", "data/mood_words.json",   # a nature and its moods in words, the tables every platform reads (words.ts)
     # T-831: MEMORY-LIT FEELINGS, whole, and the shared cases every copy of it runs
     *("src/psyche/mind/lit/%s.ts" % n for n in ("types", "shape", "memory", "inorder", "atonce", "callosum", "index")),
     "test/mind/lit-cases.json",

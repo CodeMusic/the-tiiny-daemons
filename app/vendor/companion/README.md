@@ -14,7 +14,7 @@ copies run unchanged. They carry no note of their own, because a note would coun
 - `data/week.json`, `data/holidays.json`, `data/seasons.json`
 - `src/psyche/mind/types.ts`, `src/psyche/mind/curve.ts`, `src/psyche/mind/nature.ts`, `src/psyche/mind/pushes.ts`, `src/psyche/mind/push.ts`,
   `src/psyche/mind/settle.ts`, `src/psyche/mind/restless.ts`, `src/psyche/mind/read.ts`, `src/psyche/mind/hand.ts`, `src/psyche/mind/pack.ts`,
-  `src/psyche/mind/words.ts` with `data/nature_words.json` (a nature in words, the same on every platform), `src/psyche/mind/index.ts`: ONE MIND's core (T-831), the rules every daemon feels by; `app/src/mind/` is only its adapter
+  `src/psyche/mind/words.ts` with `data/nature_words.json` and `data/mood_words.json` (a nature and its moods in words, the same on every platform), `src/psyche/mind/index.ts`: ONE MIND's core (T-831), the rules every daemon feels by; `app/src/mind/` is only its adapter
 - `src/psyche/mind/lit/types.ts`, `src/psyche/mind/lit/shape.ts`, `src/psyche/mind/lit/memory.ts`, `src/psyche/mind/lit/inorder.ts`,
   `src/psyche/mind/lit/atonce.ts`, `src/psyche/mind/lit/callosum.ts`, `src/psyche/mind/lit/index.ts`: MEMORY-LIT FEELINGS (T-831),
   a memory kept beside each mind and read two ways; and `test/mind/lit-cases.json`, the shared cases `app/src/mind/lit.test.ts` runs on these copies

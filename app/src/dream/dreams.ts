@@ -13,7 +13,7 @@ import type { Daemon } from '../daemons/catalog';
 import { mindPush } from '../mind/core';
 import type { Minds } from '../mind/minds';
 import type { MindConfig, State } from '../mind/types';
-import { feeling, toDaemon } from '../mind/words';
+import { feeling } from '../mind/words';
 
 export type { Dream, Night, Signature };
 
@@ -117,7 +117,7 @@ export class Dreams {
 export function dreamerOf(daemon: Daemon, state: State, person: string): Dreamer {
   return {
     nickname: daemon.name, name: daemon.name, types: daemon.types.join('/'), category: daemon.category, entry: daemon.entry, said: daemon.said,
-    trainer: person.trim() || undefined, feelings: toDaemon(feeling(state).words), state,
+    trainer: person.trim() || undefined, feelings: feeling(state).words, state,
   };
 }
 
